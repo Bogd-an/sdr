@@ -1,0 +1,575 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f4f1ea">
+  <title>Магістерська дисертація — читальня</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f4f1ea;
+      --surface: #fffdf8;
+      --surface2: #ece7dc;
+      --text: #25282d;
+      --muted: #69707a;
+      --accent: #7c4b2a;
+      --border: #d8d1c3;
+      --code: #ece8df;
+      --reader-size: 18px;
+    }
+    [data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #151719;
+      --surface: #1d2023;
+      --surface2: #292d31;
+      --text: #ece9e2;
+      --muted: #adb4bb;
+      --accent: #e6ad78;
+      --border: #3a4045;
+      --code: #292d31;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Georgia, "Times New Roman", serif;
+      transition: background 180ms ease, color 180ms ease;
+    }
+    button, select { font: inherit; }
+    .toolbar {
+      position: sticky;
+      z-index: 30;
+      top: 0;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 58px;
+      padding: 8px max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left));
+      border-bottom: 1px solid var(--border);
+      background: color-mix(in srgb, var(--surface) 94%, transparent);
+      backdrop-filter: blur(12px);
+    }
+    .toolbar-title {
+      min-width: 0;
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-family: system-ui, -apple-system, sans-serif;
+      font-size: 14px;
+      font-weight: 700;
+    }
+    .icon-button, .menu-button {
+      min-height: 40px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--surface);
+      color: var(--text);
+      cursor: pointer;
+    }
+    .icon-button { width: 42px; padding: 0; }
+    .menu-button { padding: 0 12px; font-family: system-ui, sans-serif; }
+    .drawer {
+      position: fixed;
+      z-index: 40;
+      top: 58px;
+      bottom: 0;
+      left: 0;
+      width: min(420px, 92vw);
+      overflow: auto;
+      border-right: 1px solid var(--border);
+      background: var(--surface);
+      box-shadow: 12px 0 40px rgb(0 0 0 / 16%);
+      transform: translateX(-102%);
+      transition: transform 220ms ease;
+    }
+    .drawer.open { transform: translateX(0); }
+    .drawer-backdrop {
+      position: fixed;
+      z-index: 35;
+      inset: 58px 0 0;
+      display: none;
+      background: rgb(0 0 0 / 28%);
+    }
+    .drawer-backdrop.open { display: block; }
+    .drawer-content { padding: 16px; }
+    .settings {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 10px;
+      align-items: center;
+      padding: 12px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      font-family: system-ui, sans-serif;
+    }
+    .settings label { font-size: 13px; }
+    .settings select {
+      min-height: 38px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface2);
+      color: var(--text);
+    }
+    .font-controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .font-controls button {
+      width: 38px;
+      height: 38px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface2);
+      color: var(--text);
+      cursor: pointer;
+    }
+    #toc { margin: 14px 0 24px; padding: 0; list-style: none; }
+    #toc li { margin: 2px 0; }
+    #toc a {
+      display: block;
+      padding: 7px 8px;
+      border-radius: 7px;
+      color: var(--text);
+      font-family: system-ui, sans-serif;
+      font-size: 13px;
+      line-height: 1.35;
+      text-decoration: none;
+    }
+    #toc a:hover, #toc a.active { background: var(--surface2); color: var(--accent); }
+    #toc .level-2 { padding-left: 20px; }
+    #toc .level-3 { padding-left: 32px; }
+    main {
+      width: min(860px, calc(100% - 32px));
+      margin: 28px auto 80px;
+      font-size: var(--reader-size);
+      line-height: 1.72;
+    }
+    main h1, main h2, main h3, main h4 {
+      scroll-margin-top: 78px;
+      line-height: 1.25;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    main h1 { margin: 0 0 30px; font-size: 2em; text-align: center; }
+    main h2 { margin-top: 56px; font-size: 1.55em; }
+    main h3 { margin-top: 36px; font-size: 1.22em; }
+    main h4 { margin-top: 28px; font-size: 1.05em; }
+    main p { margin: 12px 0 16px; }
+    main a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+    main img {
+      display: block;
+      max-width: 100%;
+      max-height: 70vh;
+      margin: 22px auto;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    main table {
+      display: block;
+      width: 100%;
+      overflow-x: auto;
+      border-collapse: collapse;
+      font-family: system-ui, sans-serif;
+      font-size: 0.82em;
+    }
+    main th, main td { border: 1px solid var(--border); padding: 8px 10px; text-align: left; }
+    main th { background: var(--surface2); }
+    main blockquote {
+      margin: 20px 0;
+      padding: 10px 16px;
+      border-left: 4px solid var(--accent);
+      background: var(--surface);
+    }
+    main code {
+      border-radius: 4px;
+      background: var(--code);
+      padding: 0.12em 0.32em;
+      font-size: 0.88em;
+    }
+    main pre {
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--code);
+      padding: 14px;
+      line-height: 1.45;
+    }
+    main pre code { padding: 0; background: transparent; }
+    .heading-row { display: flex; align-items: center; gap: 8px; }
+    .heading-row h1, .heading-row h2, .heading-row h3, .heading-row h4 { flex: 1; }
+    .share-heading {
+      flex: 0 0 auto;
+      width: 36px;
+      height: 36px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface);
+      color: var(--muted);
+      opacity: 0;
+      cursor: pointer;
+    }
+    .heading-row:hover .share-heading,
+    .share-heading:focus { opacity: 1; }
+    .mermaid {
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--surface);
+      padding: 12px;
+    }
+    .math-block {
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface);
+      padding: 12px;
+      text-align: center;
+      font-family: "Times New Roman", serif;
+    }
+    #status {
+      position: fixed;
+      z-index: 50;
+      right: 12px;
+      bottom: 12px;
+      max-width: calc(100vw - 24px);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: var(--surface);
+      color: var(--text);
+      box-shadow: 0 8px 30px rgb(0 0 0 / 18%);
+      padding: 9px 12px;
+      font-family: system-ui, sans-serif;
+      font-size: 12px;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(8px);
+      transition: 180ms ease;
+    }
+    #status.show { opacity: 1; transform: translateY(0); }
+    @media (max-width: 700px) {
+      .toolbar-title { max-width: 45vw; }
+      main { width: calc(100% - 24px); margin-top: 18px; }
+      main h1 { font-size: 1.55em; }
+      main h2 { margin-top: 42px; font-size: 1.35em; }
+      main table { font-size: 0.76em; }
+      .share-heading { opacity: 1; }
+    }
+  </style>
+</head>
+<body>
+  <header class="toolbar">
+    <button class="menu-button" id="menu-button" type="button" aria-controls="drawer" aria-expanded="false">☰ Зміст</button>
+    <div class="toolbar-title">Магістерська дисертація</div>
+  </header>
+  <div class="drawer-backdrop" id="drawer-backdrop"></div>
+  <aside class="drawer" id="drawer" aria-label="Меню читання">
+    <div class="drawer-content">
+      <div class="settings">
+        <label for="theme-select">Тема</label>
+        <select id="theme-select">
+          <option value="light">Світла</option>
+          <option value="dark">Темна</option>
+        </select>
+        <label>Розмір тексту</label>
+        <div class="font-controls">
+          <button id="font-down" type="button" aria-label="Зменшити текст">A−</button>
+          <button id="font-up" type="button" aria-label="Збільшити текст">A+</button>
+        </div>
+        <label for="refresh-button">Контент</label>
+        <button class="menu-button" id="refresh-button" type="button">Оновити</button>
+      </div>
+      <nav><ol id="toc"></ol></nav>
+    </div>
+  </aside>
+  <main id="content" aria-live="polite">Завантаження тексту…</main>
+  <div id="status" role="status"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+  <script>
+    const files = [
+      "00_perelik_skorochennya.md",
+      "00_content.md",
+      "01_vstup.md",
+      "02_rozdil1.md",
+      "03_rozdil2.md",
+      "04_rozdil3.md",
+      "05_rozdil4.md",
+      "06_rozdil5_startup.md",
+      "07_vysnovky.md",
+      "08_spysok_dzherel.md",
+      "09_dodatok_a_formuly.md",
+      "10_dodatok_b_filtry.md",
+      "11_dodatok_c_tablytsi.md",
+      "12_dodatok_d_vygotovlennya_filtriv.md",
+      "13_dodatok_e_software_ui.md"
+    ];
+    const settingsKey = "maga-reader-settings-v1";
+    const contentPrefix = "maga-reader-content-v1:";
+    const cacheMaxAgeMs = 24 * 60 * 60 * 1000;
+    let settings = loadSettings();
+    let statusTimer;
+
+    function loadSettings() {
+      try {
+        return {
+          theme: "light",
+          size: 18,
+          ...JSON.parse(localStorage.getItem(settingsKey) || "{}")
+        };
+      } catch {
+        return { theme: "light", size: 18 };
+      }
+    }
+
+    function saveSettings() {
+      localStorage.setItem(settingsKey, JSON.stringify(settings));
+    }
+
+    function applySettings() {
+      document.documentElement.dataset.theme = settings.theme;
+      document.documentElement.style.setProperty("--reader-size", `${settings.size}px`);
+      document.getElementById("theme-select").value = settings.theme;
+      document.querySelector('meta[name="theme-color"]').content =
+        settings.theme === "dark" ? "#151719" : "#f4f1ea";
+      if (window.mermaid) {
+        mermaid.initialize({
+          startOnLoad: false,
+          theme: settings.theme === "dark" ? "dark" : "default",
+          securityLevel: "loose"
+        });
+      }
+    }
+
+    function showStatus(text) {
+      const status = document.getElementById("status");
+      status.textContent = text;
+      status.classList.add("show");
+      clearTimeout(statusTimer);
+      statusTimer = setTimeout(() => status.classList.remove("show"), 2200);
+    }
+
+    function slugify(text) {
+      return text
+        .normalize("NFKC")
+        .toLowerCase()
+        .replace(/<[^>]*>/g, "")
+        .replace(/[^\p{L}\p{N}\s_-]/gu, "")
+        .trim()
+        .replace(/\s+/g, "-")
+        .replace(/-+/g, "-") || "rozsil";
+    }
+
+    function makeUniqueSlugs() {
+      const used = new Map();
+      document.querySelectorAll("#content h1, #content h2, #content h3, #content h4").forEach(heading => {
+        const base = heading.dataset.slug || slugify(heading.textContent);
+        const count = used.get(base) || 0;
+        used.set(base, count + 1);
+        heading.id = count ? `${base}-${count + 1}` : base;
+
+        const row = document.createElement("div");
+        row.className = "heading-row";
+        heading.parentNode.insertBefore(row, heading);
+        row.append(heading);
+        const share = document.createElement("button");
+        share.type = "button";
+        share.className = "share-heading";
+        share.textContent = "↗";
+        share.title = "Поділитися посиланням на розділ";
+        share.addEventListener("click", () => shareHeading(heading));
+        row.append(share);
+      });
+    }
+
+    async function shareHeading(heading) {
+      const url = `${location.href.split("#")[0]}#${encodeURIComponent(heading.id)}`;
+      try {
+        if (navigator.share) {
+          await navigator.share({ title: heading.textContent, url });
+        } else {
+          await navigator.clipboard.writeText(url);
+          showStatus("Посилання на розділ скопійовано");
+        }
+      } catch (error) {
+        if (error?.name !== "AbortError") showStatus(url);
+      }
+    }
+
+    function buildToc() {
+      const toc = document.getElementById("toc");
+      toc.replaceChildren();
+      document.querySelectorAll("#content h1, #content h2, #content h3").forEach(heading => {
+        const item = document.createElement("li");
+        const link = document.createElement("a");
+        link.textContent = heading.textContent;
+        link.href = `#${heading.id}`;
+        link.className = `level-${Number(heading.tagName.slice(1))}`;
+        link.addEventListener("click", () => closeDrawer());
+        item.append(link);
+        toc.append(item);
+      });
+    }
+
+    function openDrawer() {
+      document.getElementById("drawer").classList.add("open");
+      document.getElementById("drawer-backdrop").classList.add("open");
+      document.getElementById("menu-button").setAttribute("aria-expanded", "true");
+    }
+
+    function closeDrawer() {
+      document.getElementById("drawer").classList.remove("open");
+      document.getElementById("drawer-backdrop").classList.remove("open");
+      document.getElementById("menu-button").setAttribute("aria-expanded", "false");
+    }
+
+    async function renderMermaid() {
+      if (!window.mermaid) return;
+      const nodes = [...document.querySelectorAll(".mermaid")];
+      for (let index = 0; index < nodes.length; index += 1) {
+        const node = nodes[index];
+        try {
+          const source = node.dataset.source || node.textContent;
+          node.dataset.source = source;
+          const result = await mermaid.render(`reader-mermaid-${index}`, source);
+          node.innerHTML = result.svg;
+        } catch (error) {
+          node.textContent = `Mermaid: ${error.message || "помилка діаграми"}`;
+        }
+      }
+    }
+
+    function rewriteRelativeLinks(container) {
+      container.querySelectorAll("a[href]").forEach(link => {
+        const href = link.getAttribute("href");
+        if (!href || /^(https?:|mailto:|#)/i.test(href)) return;
+        link.href = new URL(href, new URL("./", location.href)).href;
+      });
+      container.querySelectorAll("img[src]").forEach(image => {
+        const src = image.getAttribute("src");
+        if (!src || /^(https?:|data:)/i.test(src)) return;
+        image.src = new URL(src, new URL("./", location.href)).href;
+      });
+    }
+
+    function renderMathBlocks(container) {
+      container.querySelectorAll("pre code.language-math").forEach(code => {
+        const block = document.createElement("div");
+        block.className = "math-block";
+        block.textContent = code.textContent;
+        code.closest("pre").replaceWith(block);
+      });
+    }
+
+    async function loadMarkdown(forceRefresh = false) {
+      const parts = [];
+      let usedNetwork = false;
+      for (const file of files) {
+        let content = null;
+        let cached = null;
+        try {
+          cached = JSON.parse(localStorage.getItem(contentPrefix + file));
+        } catch {}
+
+        if (
+          !forceRefresh &&
+          cached &&
+          typeof cached.content === "string" &&
+          Date.now() - cached.savedAt < cacheMaxAgeMs
+        ) {
+          content = cached.content;
+        } else {
+          try {
+            const response = await fetch(`./${file}`, { cache: "no-cache" });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            content = await response.text();
+            localStorage.setItem(contentPrefix + file, JSON.stringify({
+              savedAt: Date.now(),
+              content
+            }));
+            usedNetwork = true;
+          } catch (error) {
+            if (cached?.content) content = cached.content;
+            else content = `> Не вдалося завантажити \`${file}\`.`;
+          }
+        }
+        parts.push(content);
+      }
+
+      const markedOptions = {
+        gfm: true,
+        breaks: false
+      };
+      const html = marked.parse(parts.join("\n\n---\n\n"), markedOptions);
+      const container = document.getElementById("content");
+      container.innerHTML = html;
+      rewriteRelativeLinks(container);
+      renderMathBlocks(container);
+
+      container.querySelectorAll("pre code.language-mermaid").forEach(code => {
+        const wrapper = document.createElement("div");
+        wrapper.className = "mermaid";
+        wrapper.textContent = code.textContent;
+        code.closest("pre").replaceWith(wrapper);
+      });
+
+      makeUniqueSlugs();
+      buildToc();
+      await renderMermaid();
+      if (usedNetwork) showStatus("Контент оновлено й збережено офлайн");
+
+      const hash = decodeURIComponent(location.hash.slice(1));
+      if (hash) {
+        requestAnimationFrame(() => {
+          document.getElementById(hash)?.scrollIntoView?.({ behavior: "smooth" });
+        });
+      }
+    }
+
+    document.getElementById("menu-button").addEventListener("click", () => {
+      document.getElementById("drawer").classList.contains("open") ? closeDrawer() : openDrawer();
+    });
+    document.getElementById("drawer-backdrop").addEventListener("click", closeDrawer);
+    document.getElementById("theme-select").addEventListener("change", event => {
+      settings.theme = event.target.value;
+      saveSettings();
+      applySettings();
+      renderMermaid();
+    });
+    document.getElementById("font-down").addEventListener("click", () => {
+      settings.size = Math.max(14, settings.size - 1);
+      saveSettings();
+      applySettings();
+    });
+    document.getElementById("font-up").addEventListener("click", () => {
+      settings.size = Math.min(28, settings.size + 1);
+      saveSettings();
+      applySettings();
+    });
+    document.getElementById("refresh-button").addEventListener("click", async () => {
+      showStatus("Перевіряю оновлення…");
+      await loadMarkdown(true);
+      closeDrawer();
+    });
+
+    window.addEventListener("scroll", () => {
+      const headings = [...document.querySelectorAll("#content h1, #content h2, #content h3")];
+      let active = headings[0];
+      for (const heading of headings) {
+        if (heading.getBoundingClientRect().top < 120) active = heading;
+        else break;
+      }
+      document.querySelectorAll("#toc a").forEach(link => {
+        link.classList.toggle("active", active && link.getAttribute("href") === `#${active.id}`);
+      });
+    }, { passive: true });
+
+    applySettings();
+    loadMarkdown();
+  </script>
+</body>
+</html>
