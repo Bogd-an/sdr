@@ -1,0 +1,1858 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b1220">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <title>Пеленгатор</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #0b1220;
+      color: #e5edf8;
+      --panel: #131e30;
+      --muted: #91a2ba;
+      --accent: #56d6c9;
+      --line: #2b3c54;
+    }
+
+    * { box-sizing: border-box; }
+
+    body { margin: 0; min-width: 320px; overflow-x: hidden; }
+    .start-screen,
+    .black-screen {
+      position: fixed;
+      z-index: 1000;
+      inset: 0;
+      display: none;
+    }
+    .start-screen.active { display: grid; }
+    .black-screen.active { display: block; background: #000; }
+    .start-screen {
+      grid-template-rows: auto 1fr;
+      padding: 28px;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 20%, #16304e 0, #09111e 68%);
+    }
+    .start-header {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 20px;
+    }
+    .start-band { color: var(--muted); }
+    .start-waterfall {
+      width: 100%;
+      height: 100%;
+      min-height: 300px;
+      margin-top: 18px;
+      border: 1px solid #526984;
+      border-radius: 12px;
+      background: #050a12;
+      image-rendering: pixelated;
+    }
+    .start-waterfalls {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      min-height: 0;
+      margin-top: 18px;
+    }
+    .start-waterfall-card {
+      min-width: 0;
+      padding: 10px;
+      border: 1px solid #526984;
+      border-radius: 12px;
+      background: rgb(5 10 18 / 75%);
+      opacity: 0.32;
+      transition: opacity 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+    }
+    .start-waterfall-card.active {
+      border-color: #70f4df;
+      opacity: 1;
+      box-shadow: 0 0 18px rgb(112 244 223 / 22%);
+    }
+    .start-waterfall-card canvas { width: 100%; }
+    .start-time-axis {
+      display: grid;
+      grid-template-rows: repeat(5, 1fr);
+      height: calc(100% - 20px);
+      min-height: 0;
+      margin-right: 6px;
+      color: #91a2ba;
+      font-size: 10px;
+    }
+    .start-waterfall-row {
+      display: grid;
+      grid-template-columns: 38px minmax(0, 1fr);
+      height: calc(100% - 28px);
+      min-height: 0;
+    }
+    .start-waterfall-card h2 { margin: 0 0 8px; font-size: 16px; }
+    .start-waterfall-card canvas { height: calc(100% - 28px); }
+    @media (max-width: 760px) {
+      .start-screen { padding: 10px; }
+    }
+    main.waterfall-only > :not(.waterfall-panel) { display: none; }
+    main.waterfall-only .waterfall-panel {
+      grid-column: 1 / -1;
+      grid-row: 1;
+      height: calc(100vh - 56px);
+      min-height: 520px;
+    }
+
+    main {
+      display: grid;
+      grid-template-columns: minmax(0, 4fr) minmax(230px, 1fr);
+      column-gap: 18px;
+      row-gap: 18px;
+      width: min(1600px, 100%);
+      margin: 0 auto;
+      padding: 28px 20px 48px;
+    }
+
+    h1 { margin: 0 0 6px; font-size: clamp(24px, 4vw, 34px); }
+    h2 { margin: 0 0 18px; font-size: 18px; }
+    p { color: var(--muted); line-height: 1.5; }
+
+    main > h1, main > .subtitle { grid-column: 1 / -1; }
+    .subtitle { margin: 0; }
+
+    .panel {
+      padding: 20px;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: var(--panel);
+    }
+
+    .readouts {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+
+    .readout {
+      min-height: 100px;
+      padding: 14px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+    }
+
+    .readout-label { color: var(--muted); font-size: 11px; }
+    .readout-value { display: block; margin-top: 6px; font-size: 18px; font-weight: 650; line-height: 1.2; overflow-wrap: anywhere; }
+    .readout-unit { color: var(--muted); font-size: 11px; font-weight: 400; }
+    .status { color: var(--accent); font-size: 12px; line-height: 1.35; overflow-wrap: anywhere; }
+    .status.stale { color: #e4ad62; }
+
+    form { display: flex; gap: 8px; margin: 14px 0; }
+    input, button {
+      min-height: 42px;
+      padding: 9px 12px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: #0d1727;
+      color: inherit;
+      font: inherit;
+    }
+
+    input { width: 130px; }
+    button { cursor: pointer; background: #18433f; border-color: #287b70; }
+    button:hover { background: #20574f; }
+    button:disabled { cursor: not-allowed; opacity: 0.5; }
+    button.remove { min-height: 30px; padding: 4px 9px; background: #39212a; border-color: #65404a; }
+
+    .points { width: 100%; border-collapse: collapse; font-size: 14px; }
+    .points th, .points td { padding: 9px 5px; border-bottom: 1px solid var(--line); text-align: left; }
+    .points th { color: var(--muted); font-weight: 500; }
+    .hint { margin: 12px 0 0; font-size: 13px; }
+    .calibration-status { min-height: 20px; color: var(--muted); font-size: 13px; }
+    .wide { grid-column: 1 / -1; }
+    .layout {
+      position: relative;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-areas: "scene" "calibration";
+      grid-column: 1;
+      grid-row: 1;
+    }
+
+    .layout > div { display: contents; }
+    .layout > div > section:first-child {
+      position: absolute;
+      z-index: 8;
+      top: 18px;
+      right: 18px;
+      width: min(365px, 38%);
+    }
+
+    .layout > div > section:nth-child(2) {
+      grid-area: scene;
+      width: 100%;
+      margin: 0 !important;
+    }
+
+    .layout > div > details {
+      grid-area: calibration;
+      margin-top: 18px !important;
+    }
+
+    .panel h2, .panel h3 { margin: 0 0 14px; }
+    .panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .panel-header h2 { margin: 0; }
+    select {
+      min-height: 38px;
+      padding: 7px 10px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: #0d1727;
+      color: inherit;
+      font: inherit;
+    }
+
+    .scene-panel { padding: 16px; }
+    .scene-heading {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      margin: 0 4px 12px;
+    }
+
+    .scene-heading h2 { margin: 0; }
+    .scene-heading span { color: var(--muted); font-size: 13px; }
+    .three-d-scene {
+      position: relative;
+      height: min(78vh, 760px);
+      min-height: 620px;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: radial-gradient(ellipse at 50% 68%, #1c344b 0, #101b2c 42%, #0c1524 100%);
+      perspective: 900px;
+    }
+
+    .camera-stream {
+      position: absolute;
+      z-index: 0;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      opacity: 0.48;
+      filter: brightness(0.65) saturate(0.8);
+      pointer-events: none;
+    }
+
+    .camera-stream-status {
+      position: absolute;
+      z-index: 7;
+      right: 18px;
+      bottom: 18px;
+      padding: 8px 10px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: rgb(16 27 44 / 88%);
+      color: #e4ad62;
+      font-size: 12px;
+    }
+
+    .three-d-scene::before,
+    .three-d-scene::after {
+      position: absolute;
+      left: 50%;
+      bottom: -34px;
+      width: min(68vw, 880px);
+      height: min(32vw, 410px);
+      border: 1px solid #2b3c54;
+      border-radius: 50%;
+      content: "";
+      transform: translateX(-50%) rotateX(68deg);
+    }
+
+    .three-d-scene::after {
+      width: min(47vw, 620px);
+      height: min(23vw, 290px);
+      bottom: -18px;
+    }
+
+    .antenna-base {
+      position: absolute;
+      z-index: 2;
+      left: 50%;
+      bottom: 42px;
+      width: 120px;
+      height: 30px;
+      border: 1px solid #7391ad;
+      border-radius: 50%;
+      background: #203850;
+      transform: translateX(-50%) rotateX(62deg) rotateZ(var(--servo-offset, 0deg));
+    }
+
+    .antenna-base::before,
+    .antenna-base::after {
+      position: absolute;
+      top: 10px;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--accent);
+      content: "";
+    }
+
+    .antenna-base::before { left: 23px; }
+    .antenna-base::after { right: 23px; background: #e4ad62; }
+    .antenna-label {
+      position: absolute;
+      top: 22px;
+      left: 50%;
+      color: #b7c8db;
+      font-size: 10px;
+      white-space: nowrap;
+      transform: translateX(-50%);
+    }
+
+    .direction-beam {
+      position: absolute;
+      z-index: 4;
+      left: 50%;
+      bottom: 58px;
+      width: 0;
+      height: min(43vh, 342px);
+      transform-origin: 50% 100%;
+      transform: rotateZ(var(--bearing, 0deg));
+      transition: transform 900ms cubic-bezier(0.2, 0.7, 0.2, 1), opacity 500ms ease;
+    }
+
+    .direction-beam .beam-line {
+      position: absolute;
+      bottom: 0;
+      left: -3px;
+      width: 6px;
+      height: 100%;
+      border-radius: 5px;
+      background: linear-gradient(90deg, #258e84, #a2fff0, #37b9aa);
+      box-shadow: 0 0 18px #56d6c988;
+    }
+
+    .direction-beam .beam-tip {
+      position: absolute;
+      top: -2px;
+      left: -9px;
+      width: 0;
+      height: 0;
+      border-right: 9px solid transparent;
+      border-bottom: 18px solid #70f4df;
+      border-left: 9px solid transparent;
+      filter: drop-shadow(0 0 7px #56d6c9);
+    }
+
+    .direction-beam.ambiguous {
+      z-index: 3;
+      height: min(22vh, 171px);
+      opacity: 0.4;
+    }
+
+    .direction-beam.ambiguous .beam-line {
+      left: -2px;
+      width: 4px;
+      background: repeating-linear-gradient(to top, #e4ad62 0 9px, transparent 9px 17px);
+      box-shadow: none;
+    }
+
+    .direction-beam.ambiguous .beam-tip {
+      border-bottom-color: #e4ad62;
+      filter: none;
+    }
+
+    .direction-beam.stale { opacity: 0.48; }
+    .drone-marker {
+      position: absolute;
+      top: -28px;
+      left: 50%;
+      width: 92px;
+      height: 72px;
+      transform-style: preserve-3d;
+      transform: translate(-50%, -50%) rotateX(var(--drone-pitch, 0deg))
+        rotateY(var(--drone-yaw, 0deg)) rotateZ(var(--drone-roll, 0deg));
+      transition: transform 900ms cubic-bezier(0.2, 0.7, 0.2, 1), opacity 500ms ease;
+      filter: drop-shadow(0 0 13px #56d6c9aa);
+    }
+
+    .drone-marker svg { width: 100%; height: 100%; overflow: visible; }
+    .drone-label {
+      position: absolute;
+      top: 100%;
+      left: 50%;
+      color: #c9fff5;
+      font-size: 11px;
+      white-space: nowrap;
+      text-shadow: 0 1px 5px #07111f;
+      transform: translateX(-50%);
+    }
+
+    .scene-label {
+      position: absolute;
+      z-index: 5;
+      left: 50%;
+      bottom: 12px;
+      color: var(--muted);
+      font-size: 13px;
+      white-space: nowrap;
+      transform: translateX(-50%);
+    }
+
+    .signal-overlay,
+    .telemetry-overlay {
+      position: absolute;
+      z-index: 8;
+      margin: 0;
+      border-color: #526984;
+      background: rgb(16 27 44 / 88%);
+      box-shadow: 0 12px 36px #050a12aa;
+    }
+
+    .signal-overlay {
+      top: 18px;
+      right: 18px;
+      width: min(365px, 38%);
+      max-height: calc(100% - 36px);
+      overflow: auto;
+      background: rgb(16 27 44 / 24%);
+      border-color: rgb(82 105 132 / 45%);
+    }
+
+    .signal-overlay .readout { min-height: 68px; padding: 9px; }
+    .signal-overlay .readout-value { font-size: 15px; }
+    .signal-overlay .hint { margin: 8px 0 0; font-size: 11px; }
+    .telemetry-overlay {
+      bottom: 18px;
+      left: 18px;
+      width: min(390px, 40%);
+      max-height: 48%;
+      overflow: auto;
+      background: rgb(16 27 44 / 22%);
+      border-color: rgb(82 105 132 / 45%);
+    }
+
+    .telemetry-overlay h3 { margin-bottom: 8px; font-size: 14px; }
+    .telemetry-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+    }
+
+    .telemetry-value {
+      padding: 6px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      color: #c8d6e8;
+      font-size: 10px;
+      overflow-wrap: anywhere;
+    }
+
+    .telemetry-value strong { display: block; margin-top: 3px; color: #e5edf8; font-size: 11px; }
+    .antenna-control { margin-top: 10px; }
+    .antenna-control label { display: flex; align-items: center; gap: 7px; color: #c8d6e8; font-size: 11px; line-height: 1.35; }
+    .antenna-control input[type="checkbox"] { width: 18px; min-height: 18px; margin: 0; accent-color: var(--accent); }
+    .antenna-control input[type="range"] { width: 100%; min-height: 24px; padding: 0; accent-color: var(--accent); }
+    .servo-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 0 4px; color: #c8d6e8; font-size: 11px; }
+    .servo-line strong { color: #e5edf8; font-size: 12px; }
+    .compass-location { margin-top: 10px; }
+    .compass {
+      position: relative;
+      width: 60px;
+      height: 60px;
+      flex: 0 0 60px;
+      border: 1px solid #526984;
+      border-radius: 50%;
+      background: rgb(13 23 39 / 90%);
+      color: #e5edf8;
+      font-size: 10px;
+      text-align: center;
+      box-shadow: 0 0 16px #050a12aa;
+    }
+    .scene-compass {
+      position: absolute;
+      z-index: 6;
+      bottom: 27px;
+      left: 50%;
+      pointer-events: none;
+      transform: translateX(-50%);
+    }
+    .compass::before {
+      position: absolute;
+      top: 10px;
+      left: 28px;
+      width: 3px;
+      height: 20px;
+      border-radius: 3px;
+      background: #56d6c9;
+      box-shadow: 0 0 8px #56d6c9aa;
+      content: "";
+      transform: rotate(var(--compass-heading, 0deg));
+      transform-origin: 50% 20px;
+    }
+    .compass::after { position: absolute; top: 3px; left: 27px; color: #e4ad62; content: "N"; }
+    .compass-caption { min-width: 0; color: var(--muted); font-size: 10px; }
+    .compass-caption strong { display: block; margin-top: 2px; color: #e5edf8; font-size: 11px; overflow-wrap: anywhere; }
+    .compass-caption a { display: inline-block; margin-top: 5px; color: var(--accent); }
+    .compass-caption a[hidden] { display: none; }
+    .payload-preview {
+      margin: 10px 0 0;
+      color: var(--accent);
+      font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+
+    .waterfall-panel {
+      display: flex;
+      height: 100%;
+      min-height: 620px;
+      flex-direction: column;
+      grid-column: 2;
+      grid-row: 1;
+      width: 100%;
+      justify-self: start;
+      align-self: start;
+    }
+
+    .waterfall {
+      display: block;
+      width: 100%;
+      height: auto;
+      min-height: 0;
+      flex: 1;
+      margin-top: 16px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      image-rendering: pixelated;
+      background: #09111e;
+    }
+
+    .frequency-axis {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      margin-top: 8px;
+      color: var(--muted);
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .frequency-axis span {
+      position: relative;
+      padding-top: 7px;
+      border-top: 1px solid #526984;
+      text-align: center;
+    }
+
+    .frequency-axis span::before {
+      position: absolute;
+      top: -4px;
+      left: 50%;
+      height: 5px;
+      border-left: 1px solid #91a2ba;
+      content: "";
+    }
+
+    .history-list {
+      display: grid;
+      gap: 8px;
+      max-height: 360px;
+      margin: 14px 0 0;
+      padding: 0;
+      overflow: auto;
+      list-style: none;
+    }
+
+    .history-item {
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: #0d1727;
+      overflow-wrap: anywhere;
+    }
+
+    .history-meta { display: flex; gap: 10px; flex-wrap: wrap; color: var(--muted); font-size: 12px; }
+    .history-item code { display: block; margin-top: 6px; color: #b6f2e8; font-size: 13px; }
+    .history-item small { display: block; margin-top: 4px; color: var(--muted); }
+    .empty-history { color: var(--muted); }
+    details.panel { padding: 0; }
+    details.panel > summary {
+      padding: 18px 20px;
+      color: #e5edf8;
+      cursor: pointer;
+      font-size: 18px;
+      font-weight: 650;
+      list-style-position: inside;
+    }
+
+    details.panel[open] > summary { border-bottom: 1px solid var(--line); }
+    .calibration-content { padding: 0 20px 20px; }
+    main > details.panel {
+      grid-column: 1;
+      grid-row: 3;
+      margin-top: 0 !important;
+    }
+    .packet-panel {
+      grid-column: 1;
+      grid-row: 2;
+    }
+    .signal-log-panel {
+      grid-column: 1 / -1;
+      grid-row: 4;
+    }
+
+    @media (max-width: 1000px) {
+      main { grid-template-columns: minmax(0, 1fr); }
+      .layout, .waterfall-panel, .packet-panel, main > details.panel { grid-column: 1; }
+      .waterfall-panel { grid-row: auto; }
+      main > details.panel { grid-row: auto; }
+      .packet-panel { grid-row: auto; }
+      .waterfall-panel { width: 100%; }
+      .waterfall { flex: none; height: min(45vh, 360px); min-height: 180px; }
+    }
+
+    @media (max-width: 760px) {
+      main { padding: 20px 14px 36px; }
+      .wide { grid-column: auto; }
+      .three-d-scene { height: 830px; min-height: 830px; }
+      .three-d-scene::before { width: 95vw; height: 55vw; }
+      .three-d-scene::after { width: 68vw; height: 40vw; }
+      .signal-overlay {
+        top: 12px;
+        right: 12px;
+        left: 12px;
+        width: auto;
+        max-height: 340px;
+      }
+
+      .signal-overlay .readouts { grid-template-columns: 1fr 1fr; }
+      .signal-overlay .readout { min-height: 58px; padding: 7px; }
+      .signal-overlay .readout-value { font-size: 13px; }
+      .telemetry-overlay {
+        right: 12px;
+        bottom: 12px;
+        left: 12px;
+        width: auto;
+        max-height: 200px;
+      }
+
+      .direction-beam { height: 210px; bottom: 200px; }
+      .direction-beam.ambiguous { height: 120px; }
+      .scene-heading { align-items: flex-start; flex-direction: column; }
+    }
+  </style>
+</head>
+<body>
+  <div class="start-screen active" id="start-screen" aria-label="Сторінка сканування FPV">
+    <div class="start-waterfalls">
+      <section class="start-waterfall-card" id="start-card-433">
+        <div class="start-waterfall-row">
+          <div class="start-time-axis"><span>now</span><span>-1s</span><span>-2s</span><span>-3s</span><span>-4s</span></div>
+          <canvas class="start-waterfall" id="start-waterfall-433" width="900" height="600"></canvas>
+        </div>
+      </section>
+      <section class="start-waterfall-card" id="start-card-900">
+        <div class="start-waterfall-row">
+          <div class="start-time-axis"><span>now</span><span>-1s</span><span>-2s</span><span>-3s</span><span>-4s</span></div>
+          <canvas class="start-waterfall" id="start-waterfall-900" width="900" height="600"></canvas>
+        </div>
+      </section>
+      <section class="start-waterfall-card" id="start-card-2400">
+        <div class="start-waterfall-row">
+          <div class="start-time-axis"><span>now</span><span>-1s</span><span>-2s</span><span>-3s</span><span>-4s</span></div>
+          <canvas class="start-waterfall" id="start-waterfall-2400" width="900" height="600"></canvas>
+        </div>
+      </section>
+    </div>
+  </div>
+  <div class="black-screen" id="black-screen" aria-label="Екран вимкнено"></div>
+  <main>
+    <div class="layout">
+      <div>
+        <section class="panel signal-overlay">
+          <h2>Сигнал</h2>
+          <div class="readouts">
+            <div class="readout">
+              <span class="readout-label">Напрямок</span>
+              <strong class="readout-value" id="bearing">—</strong>
+            </div>
+            <div class="readout">
+              <span class="readout-label">Потужність IQ</span>
+              <strong class="readout-value"><span id="power">—</span> <span class="readout-unit">dB відносно</span></strong>
+            </div>
+            <div class="readout">
+              <span class="readout-label">Орієнтовна відстань</span>
+              <strong class="readout-value" id="distance">—</strong>
+            </div>
+            <div class="readout">
+              <span class="readout-label">Канал декодування</span>
+              <strong class="readout-value" id="channel">—</strong>
+            </div>
+            <div class="readout">
+              <span class="readout-label">Рівень RX1 / RX2 IQ</span>
+              <strong class="readout-value" id="channel-power">— / —</strong>
+            </div>
+            <div class="readout">
+              <span class="readout-label">CRC-пакети RX1 / RX2 від старту</span>
+              <strong class="readout-value" id="channel-packets">0 / 0</strong>
+            </div>
+          </div>
+          <div class="status stale" id="sdr-status">SDR: очікування підключення…</div>
+          <div class="status" id="receiver-status">Очікування пакетів…</div>
+          <div class="status stale" id="antenna-status">Антена BLE: пошук…</div>
+          <div class="antenna-control">
+            <label><input id="auto-tracking" type="checkbox" checked> Автоматично повертати до сигналу</label>
+            <label><input id="reverse-servo-direction" type="checkbox"> Інвертувати напрямок сервопривода</label>
+            <div class="servo-line"><span>Задано / фактично</span><strong id="servo-angle">—</strong></div>
+            <div class="servo-line"><span>Порядок антен</span><strong id="antenna-order">—</strong></div>
+            <input id="servo-angle-slider" type="range" min="0" max="180" step="1" value="90" aria-label="Кут сервопривода">
+          </div>
+        </section>
+
+        <section class="panel wide scene-panel">
+          <div class="scene-heading">
+            <h2>3D напрямок</h2>
+            <span>0° — broadside · наведення на прийнятий сигнал</span>
+          </div>
+          <div class="three-d-scene" id="three-d-scene" aria-label="3D візуалізація напрямку">
+            <img class="camera-stream" id="camera-stream" alt="" aria-hidden="true" hidden>
+            <span class="camera-stream-status" id="camera-stream-status" role="status" hidden>
+              Відео не доступне
+            </span>
+            <div class="direction-beam ambiguous" id="ambiguous-beam" hidden>
+              <span class="beam-tip"></span><span class="beam-line"></span>
+            </div>
+            <div class="direction-beam" id="direction-beam" hidden>
+              <span class="beam-tip"></span><span class="beam-line"></span>
+              <div class="drone-marker" id="drone-marker">
+                <svg viewBox="0 0 120 90" role="img" aria-label="Мініатюра квадрокоптера">
+                  <g fill="none" stroke="#a9fff1" stroke-linecap="round" stroke-width="7">
+                    <path d="M37 34 19 18M83 34l18-16M37 56 19 72M83 56l18 16"/>
+                  </g>
+                  <g fill="#101b2c" stroke="#70f4df" stroke-width="3">
+                    <circle cx="16" cy="15" r="10"/><circle cx="104" cy="15" r="10"/>
+                    <circle cx="16" cy="75" r="10"/><circle cx="104" cy="75" r="10"/>
+                    <rect x="36" y="29" width="48" height="34" rx="12"/>
+                  </g>
+                  <path d="m60 22 9 13H51z" fill="#e4ad62" stroke="#ffe0a6" stroke-width="2"/>
+                  <circle cx="60" cy="46" r="5" fill="#56d6c9"/>
+                </svg>
+                <span class="drone-label">GY-87</span>
+              </div>
+            </div>
+            <div class="compass scene-compass" id="antenna-compass" aria-label="Компас антени"></div>
+            <div class="antenna-base"><span class="antenna-label">RX1 · RX2</span></div>
+            <section class="panel telemetry-overlay">
+              <h3>Телеметрія</h3>
+              <div class="telemetry-grid">
+                <div class="telemetry-value">Акселерометр<strong id="imu-accel">—</strong></div>
+                <div class="telemetry-value">Нахил Roll / Pitch<strong id="imu-tilt">—</strong></div>
+                <div class="telemetry-value">Гіроскоп XYZ<strong id="imu-gyro">—</strong></div>
+                <div class="telemetry-value">Магнітометр XYZ<strong id="imu-mag">—</strong></div>
+                <div class="telemetry-value">Курс з магнітометра<strong id="imu-heading">—</strong></div>
+                <div class="telemetry-value">Температура / тиск<strong id="imu-environment">—</strong></div>
+              </div>
+              <div class="compass-location">
+                <div class="compass-caption">
+                  Компас<strong id="antenna-heading">—</strong>
+                  GPS антени<strong id="antenna-gps">Очікую координати…</strong>
+                  <a id="antenna-map-link" href="#" target="_blank" rel="noopener noreferrer" hidden>Відкрити на мапі</a>
+                </div>
+              </div>
+              <pre class="payload-preview" id="payload-preview">Очікую GY-87 payload…</pre>
+            </section>
+            <span class="scene-label" id="scene-label">Очікую напрямок</span>
+          </div>
+        </section>
+
+      </div>
+    </div>
+
+    <section class="panel waterfall-panel wide">
+      <div class="panel-header">
+        <h2>Водоспад спектра PlutoSDR</h2>
+        <select id="waterfall-channel" aria-label="Канал спектра">
+          <option value="combined">RX1 + RX2</option>
+          <option value="rx1">Лише RX1</option>
+          <option value="rx2">Лише RX2</option>
+        </select>
+      </div>
+      <canvas class="waterfall" id="waterfall" width="512" height="120" aria-label="Водоспад спектра: частота по горизонталі, час по вертикалі"></canvas>
+      <div class="frequency-axis" aria-label="Частота, МГц">
+        <span id="frequency-tick-0">—</span>
+        <span id="frequency-tick-1">—</span>
+        <span id="frequency-tick-2">—</span>
+        <span id="frequency-tick-3">—</span>
+        <span id="frequency-tick-4">—</span>
+      </div>
+      <p class="hint" id="waterfall-status">Частота, МГц · нові дані знизу. Очікування спектральних даних…</p>
+    </section>
+
+    <details class="panel">
+      <summary>Налаштування</summary>
+      <div class="calibration-content">
+        <h3>Антени та напрямок</h3>
+        <div class="antenna-control">
+          <label for="servo-angle-step-settings">
+            Мінімальний крок повороту
+            <select id="servo-angle-step-settings" aria-label="Мінімальний крок повороту сервопривода">
+              <option value="0.5">0.5°</option>
+              <option value="1">1°</option>
+              <option value="2">2°</option>
+              <option value="5">5°</option>
+              <option value="10">10°</option>
+            </select>
+          </label>
+          <label for="tracking-smoothing">
+            Плавність прийнятого напрямку
+            <select id="tracking-smoothing" aria-label="Плавність прийнятого напрямку">
+              <option value="1">Без фільтра</option>
+              <option value="0.5">Швидка</option>
+              <option value="0.25" selected>Помірна</option>
+              <option value="0.1">Плавна</option>
+            </select>
+          </label>
+        </div>
+        <form id="receiver-config-form">
+          <label>
+            Відстань між антенами, мм
+            <input id="antenna-spacing-mm" type="number" min="0.1" step="0.1" required>
+          </label>
+          <button type="submit" data-recalibrate="false">Застосувати</button>
+          <button type="submit" data-recalibrate="true">Перекалібрувати</button>
+        </form>
+        <div class="calibration-status" id="receiver-config-status">Завантажую налаштування приймача…</div>
+        <p class="hint">Для перекалібрування тримай передавач перед серединою пари антен. Потрібні обидва RX-канали; без другого каналу приймання пакетів продовжиться, але напрямок не визначатиметься.</p>
+        <hr>
+        <p>Постав передавач на відому відстань від середини антенної бази й додай точку. Для моделі потрібно щонайменше 3 точки на різних відстанях.</p>
+        <form id="calibration-form">
+          <label>
+            Відстань, м
+            <input id="known-distance" type="number" min="0.05" step="0.01" required>
+          </label>
+          <button id="add-point" type="submit" disabled>Додати точку</button>
+        </form>
+        <div class="calibration-status" id="calibration-status">Очікую стабільні виміри потужності.</div>
+        <table class="points">
+          <thead><tr><th>Відстань</th><th>IQ-рівень</th><th></th></tr></thead>
+          <tbody id="calibration-points"></tbody>
+        </table>
+        <button id="clear-points" class="remove" type="button">Очистити калібрування</button>
+        <p class="hint">Точки зберігаються у файлі data/range_calibration.json і завантажуються після перезапуску. Оцінка приблизна та залежить від перешкод, орієнтації й потужності передавача.</p>
+      </div>
+    </details>
+
+    <section class="panel packet-panel">
+      <div class="panel-header">
+        <h2>Прийняті пакети</h2>
+        <span class="status" id="packet-count">0 пакетів</span>
+      </div>
+      <ol class="history-list" id="packet-history">
+        <li class="empty-history">Очікую пакет, перевірений CRC…</li>
+      </ol>
+    </section>
+    <section class="panel wide signal-log-panel">
+      <div class="panel-header">
+        <h2>Журнал прийнятих сигналів і датчиків</h2>
+        <span class="status" id="signal-log-count">0 записів</span>
+      </div>
+      <ol class="history-list" id="signal-log-list">
+        <li class="empty-history">Очікую дані приймача…</li>
+      </ol>
+    </section>
+  </main>
+
+  <script>
+    const calibrationKey = "nrf24-range-calibration-v1";
+    const pollIntervalMs = 100;
+    let bearingSmoothing = 0.25;
+    let manualSliderDragging = false;
+    const powerSamples = [];
+    const packetHistory = [];
+    const spectrumHistory = [];
+    let latest = null;
+    let lastSuccessfulDashboardResponseAt = 0;
+    let lastCameraFrameSequence = 0;
+    let cameraLastFrameAt = 0;
+    let cameraStreamState = "none";
+    let lastSequence = 0;
+    let lastPacketSequence = 0;
+    let lastSpectrumSequence = 0;
+    let lastBearingSequence = 0;
+    let filteredBearing = null;
+    let lastBearingTimestamp = null;
+    let lastValidBearingTimestamp = null;
+    let pollDelayMs = pollIntervalMs;
+    let calibrationPoints = [];
+    let calibrationRevision = 0;
+    let calibrationSaveQueue = Promise.resolve(true);
+
+    function updateBearingFilter(measurement) {
+      if (!measurement || measurement.sequence <= lastBearingSequence) return;
+      lastBearingSequence = measurement.sequence;
+      const bearing = measurement.bearing_degrees;
+      if (!Number.isFinite(bearing)) return;
+
+      const timestamp = Number.isFinite(measurement.timestamp)
+        ? measurement.timestamp
+        : Date.now() / 1000;
+      if (filteredBearing === null || lastBearingTimestamp === null) {
+        filteredBearing = bearing;
+      } else {
+        const alpha = bearingSmoothing;
+        filteredBearing += alpha * (bearing - filteredBearing);
+      }
+      lastBearingTimestamp = timestamp;
+      lastValidBearingTimestamp = timestamp;
+    }
+
+    function updateDirectionArrow(bearing, isFresh) {
+      const beam = document.getElementById("direction-beam");
+      const ambiguousBeam = document.getElementById("ambiguous-beam");
+      const label = document.getElementById("scene-label");
+      if (!Number.isFinite(bearing)) {
+        beam.hidden = true;
+        ambiguousBeam.hidden = true;
+        label.textContent = latest?.bearing_status ?? "Очікую напрямок";
+        return;
+      }
+
+      beam.hidden = false;
+      const antenna = latest?.antenna;
+      const selectedSide =
+        antenna?.status === "connected" &&
+        antenna.auto_tracking &&
+        Number.isFinite(antenna.angle);
+      ambiguousBeam.hidden = selectedSide;
+      beam.classList.toggle("stale", !isFresh);
+      ambiguousBeam.classList.toggle("stale", !isFresh);
+      const antennaAngle = latest?.antenna?.angle;
+      const direction = latest?.antenna?.reverse_direction ? -1 : 1;
+      const servoOffset = Number.isFinite(antennaAngle)
+        ? direction * (antennaAngle - 90)
+        : 0;
+      const worldBearing = bearing + servoOffset;
+      beam.style.setProperty("--bearing", `${worldBearing}deg`);
+      ambiguousBeam.style.setProperty("--bearing", `${worldBearing + 180}deg`);
+      label.textContent =
+        `${bearing > 0 ? "+" : ""}${bearing.toFixed(1)}° · ${selectedSide ? "наведення сервоприводом" : isFresh ? "оновлено" : "очікую пакет"}`;
+    }
+
+    function angleDigits(step) {
+      let digits = 0;
+      while (
+        digits < 3 &&
+        Math.abs(step * 10 ** digits - Math.round(step * 10 ** digits)) > 1e-8
+      ) {
+        digits += 1;
+      }
+      return digits;
+    }
+
+    function formatAngle(value, step) {
+      return `${value.toFixed(angleDigits(step))}°`;
+    }
+
+    function renderAntenna(antenna = latest?.antenna) {
+      if (!antenna) return;
+      const labels = {
+        searching: "пошук пристрою…",
+        connecting: "підключення…",
+        connected: "підключено",
+        reconnecting: "перепідключення…",
+        disconnected: "не підключено",
+        disabled: "вимкнено",
+      };
+      const status = document.getElementById("antenna-status");
+      const connected = antenna.status === "connected";
+      status.classList.toggle("stale", !connected);
+      status.textContent =
+        `Антена BLE: ${labels[antenna.status] ?? "невідомий стан"}` +
+        (antenna.error ? ` · ${antenna.error}` : "");
+
+      const actualAngle = antenna.angle;
+      const targetAngle = antenna.target_angle;
+      const angle = Number.isFinite(targetAngle) ? targetAngle : actualAngle;
+      const angleStep = Number.isFinite(antenna.angle_step_degrees) &&
+          antenna.angle_step_degrees > 0
+        ? antenna.angle_step_degrees
+        : 1;
+      document.getElementById("three-d-scene").style.setProperty(
+        "--servo-offset",
+        `${(Number.isFinite(angle) ? angle - 90 : 0) * (antenna.reverse_direction ? -1 : 1)}deg`
+      );
+      document.getElementById("servo-angle").textContent =
+        Number.isFinite(targetAngle) && Number.isFinite(actualAngle) &&
+          Math.abs(targetAngle - actualAngle) >= angleStep
+          ? `${formatAngle(targetAngle, angleStep)} / ${formatAngle(actualAngle, angleStep)}`
+          : Number.isFinite(actualAngle)
+            ? `${formatAngle(actualAngle, angleStep)} / ${formatAngle(actualAngle, angleStep)}`
+            : Number.isFinite(targetAngle)
+              ? `${formatAngle(targetAngle, angleStep)} / —`
+              : "—";
+      const slider = document.getElementById("servo-angle-slider");
+      slider.step = String(angleStep);
+      if (
+        Number.isFinite(angle) &&
+        !manualSliderDragging &&
+        document.activeElement !== slider
+      ) {
+        slider.value = String(angle);
+      }
+      const autoTracking = document.getElementById("auto-tracking");
+      if (document.activeElement !== autoTracking) {
+        autoTracking.checked = Boolean(antenna.auto_tracking);
+      }
+      document.getElementById("servo-angle-slider").disabled =
+        Boolean(antenna.auto_tracking);
+      const reverseDirection = document.getElementById("reverse-servo-direction");
+      if (document.activeElement !== reverseDirection) {
+        reverseDirection.checked = Boolean(antenna.reverse_direction);
+      }
+      const stepSelector = document.getElementById("servo-angle-step-settings");
+      if (document.activeElement !== stepSelector) {
+        stepSelector.value = String(angleStep);
+      }
+      if (Number.isFinite(antenna.tracking_smoothing)) {
+        bearingSmoothing = antenna.tracking_smoothing;
+        const smoothingSelector = document.getElementById("tracking-smoothing");
+        if (document.activeElement !== smoothingSelector) {
+          smoothingSelector.value = String(antenna.tracking_smoothing);
+        }
+      }
+      const orderLabels = {
+        waiting: "очікую сигнал",
+        detecting: "визначаю…",
+        rx1_rx2: "RX1 → RX2",
+        rx2_rx1: "RX2 → RX1",
+        uncertain: "не визначено · рух зупинено",
+        manual: "ручний режим",
+        disabled: "недоступно",
+      };
+      document.getElementById("antenna-order").textContent =
+        orderLabels[antenna.direction_order_status] ?? "—";
+
+      const heading = antenna.heading;
+      document.getElementById("antenna-heading").textContent =
+        Number.isFinite(heading) ? `${heading.toFixed(1)}°` : "немає даних";
+      document.getElementById("antenna-compass").style.setProperty(
+        "--compass-heading",
+        `${Number.isFinite(heading) ? heading : 0}deg`
+      );
+
+      const hasLocation =
+        Number.isFinite(antenna.latitude) &&
+        Number.isFinite(antenna.longitude);
+      document.getElementById("antenna-gps").textContent = hasLocation
+        ? `${antenna.gps_fix ? "FIX" : "без FIX · остання позиція"} · ` +
+          `${antenna.latitude.toFixed(6)}, ${antenna.longitude.toFixed(6)}`
+        : antenna.gps_fix ? "FIX, координати недоступні" : "немає GPS FIX";
+      const mapLink = document.getElementById("antenna-map-link");
+      mapLink.hidden = !hasLocation || typeof antenna.gps_url !== "string";
+      if (!mapLink.hidden) mapLink.href = antenna.gps_url;
+    }
+
+    function updateDroneTelemetry(measurement) {
+      const text = measurement?.payload_text ?? "";
+      const field = (name, unit) => {
+        const match = text.match(new RegExp(`\\b${name}=([-+]?\\d+(?:\\.\\d+)?)${unit}`));
+        return match ? Number(match[1]) : null;
+      };
+      const values = {
+        ax: field("ax", "mg"),
+        ay: field("ay", "mg"),
+        az: field("az", "mg"),
+        gx: field("gx", "dps"),
+        gy: field("gy", "dps"),
+        gz: field("gz", "dps"),
+        mx: field("mx", "mG"),
+        my: field("my", "mG"),
+        mz: field("mz", "mG"),
+        temperature: field("temp", "C"),
+        pressure: field("press", "hPa"),
+      };
+      const formatAxes = (axes, digits = 1) =>
+        axes.map(value => Number.isFinite(value) ? value.toFixed(digits) : "—").join(" / ");
+      const hasAccel = [values.ax, values.ay, values.az].every(Number.isFinite);
+      const hasMag = [values.mx, values.my].every(Number.isFinite);
+      const roll = hasAccel
+        ? Math.atan2(values.ay, values.az) * 180 / Math.PI
+        : 0;
+      const pitch = hasAccel
+        ? Math.atan2(-values.ax, Math.hypot(values.ay, values.az)) * 180 / Math.PI
+        : 0;
+      const heading = hasMag
+        ? (Math.atan2(values.my, values.mx) * 180 / Math.PI + 360) % 360
+        : null;
+      const drone = document.getElementById("drone-marker");
+      drone.style.setProperty("--drone-roll", `${roll}deg`);
+      drone.style.setProperty("--drone-pitch", `${pitch}deg`);
+      drone.style.setProperty("--drone-yaw", `${heading ?? 0}deg`);
+
+      document.getElementById("imu-accel").textContent =
+        `${formatAxes([values.ax, values.ay, values.az])} mg`;
+      document.getElementById("imu-tilt").textContent = hasAccel
+        ? `${roll.toFixed(1)}° / ${pitch.toFixed(1)}°`
+        : "—";
+      document.getElementById("imu-gyro").textContent =
+        `${formatAxes([values.gx, values.gy, values.gz])} dps`;
+      document.getElementById("imu-mag").textContent =
+        `${formatAxes([values.mx, values.my, values.mz])} mG`;
+      document.getElementById("imu-heading").textContent = heading === null
+        ? "—"
+        : `${heading.toFixed(1)}° · відносний`;
+      document.getElementById("imu-environment").textContent =
+        `${Number.isFinite(values.temperature) ? values.temperature.toFixed(2) : "—"} °C / ` +
+        `${Number.isFinite(values.pressure) ? values.pressure.toFixed(1) : "—"} hPa`;
+      document.getElementById("payload-preview").textContent =
+        text || "Payload не містить декодованих GY-87 полів.";
+    }
+
+    function selectedSpectrumValues(frame) {
+      const channel = document.getElementById("waterfall-channel").value;
+      if (channel === "rx1") return frame.rx1_db;
+      if (channel === "rx2") return frame.rx2_db;
+      return frame.rx1_db.map((value, index) => Math.max(value, frame.rx2_db[index]));
+    }
+
+    function waterfallColor(value, minimum, maximum) {
+      const intensity = Math.max(0, Math.min(1, (value - minimum) / (maximum - minimum)));
+      const stops = [
+        [0.00, 5, 12, 29],
+        [0.28, 29, 57, 134],
+        [0.55, 22, 177, 174],
+        [0.78, 245, 196, 74],
+        [1.00, 255, 247, 205],
+      ];
+      let lower = stops[0];
+      let upper = stops[stops.length - 1];
+      for (let index = 1; index < stops.length; index += 1) {
+        if (intensity <= stops[index][0]) {
+          lower = stops[index - 1];
+          upper = stops[index];
+          break;
+        }
+      }
+      const amount = (intensity - lower[0]) / (upper[0] - lower[0]);
+      return [
+        Math.round(lower[1] + amount * (upper[1] - lower[1])),
+        Math.round(lower[2] + amount * (upper[2] - lower[2])),
+        Math.round(lower[3] + amount * (upper[3] - lower[3])),
+      ];
+    }
+
+    function renderWaterfall() {
+      const canvas = document.getElementById("waterfall");
+      const context = canvas.getContext("2d");
+      const width = canvas.width;
+      const height = canvas.height;
+      const frames = spectrumHistory.slice(-height);
+      context.clearRect(0, 0, width, height);
+      if (!frames.length) {
+        document.getElementById("waterfall-status").textContent =
+          "Очікування спектральних даних…";
+        return;
+      }
+
+      const rows = frames.map(selectedSpectrumValues);
+      const levels = rows.flat();
+      levels.sort((a, b) => a - b);
+      const minimum = levels[Math.floor((levels.length - 1) * 0.1)];
+      const maximum = Math.max(
+        minimum + 1,
+        levels[Math.floor((levels.length - 1) * 0.98)]
+      );
+      const image = context.createImageData(width, height);
+      const top = height - rows.length;
+      rows.forEach((values, rowIndex) => {
+        for (let x = 0; x < width; x += 1) {
+          const value = values[Math.min(values.length - 1, Math.floor(
+            x * values.length / width
+          ))];
+          const [red, green, blue] = waterfallColor(value, minimum, maximum);
+          const offset = ((top + rowIndex) * width + x) * 4;
+          image.data[offset] = red;
+          image.data[offset + 1] = green;
+          image.data[offset + 2] = blue;
+          image.data[offset + 3] = 255;
+        }
+      });
+      context.putImageData(image, 0, 0);
+
+      const frame = frames[frames.length - 1];
+      const low = (frame.center_frequency - frame.sample_rate / 2) / 1e6;
+      const high = (frame.center_frequency + frame.sample_rate / 2) / 1e6;
+      for (let index = 0; index <= 4; index += 1) {
+        const frequency = low + (high - low) * index / 4;
+        document.getElementById(`frequency-tick-${index}`).textContent =
+          frequency.toFixed(3);
+      }
+      document.getElementById("waterfall-status").textContent =
+        `MHz · ${spectrumHistory.length} кадрів · приблизно ${(spectrumHistory.length * 0.2).toFixed(1)} с · FFT ${frame.rx1_db.length} bins · нові дані знизу`;
+    }
+
+    function renderPacketHistory() {
+      const list = document.getElementById("packet-history");
+      list.replaceChildren();
+      const visiblePackets = packetHistory.slice(-40).reverse();
+      document.getElementById("packet-count").textContent =
+        `${packetHistory.length} пакетів у журналі`;
+      if (!visiblePackets.length) {
+        const empty = document.createElement("li");
+        empty.className = "empty-history";
+        empty.textContent = "Очікую пакет, перевірений CRC…";
+        list.append(empty);
+        return;
+      }
+
+      for (const packet of visiblePackets) {
+        const item = document.createElement("li");
+        item.className = "history-item";
+        const meta = document.createElement("div");
+        meta.className = "history-meta";
+        const time = document.createElement("time");
+        time.textContent = new Date(packet.timestamp * 1000).toLocaleTimeString();
+        const channel = document.createElement("strong");
+        channel.textContent = packet.channel;
+        const bearing = document.createElement("span");
+        bearing.textContent = Number.isFinite(packet.bearing_degrees)
+          ? `bearing ${packet.bearing_degrees.toFixed(1)}°`
+          : packet.bearing_status;
+        meta.append(time, channel, bearing);
+
+        const decoded = document.createElement("code");
+        decoded.textContent = packet.payload_text || "Payload недоступний";
+        const raw = document.createElement("small");
+        raw.textContent = `HEX: ${packet.payload_hex || "—"}`;
+        item.append(meta, decoded, raw);
+        list.append(item);
+      }
+    }
+
+    async function loadSignalLog() {
+      try {
+        const response = await fetch("/api/log", { cache: "no-store" });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const result = await response.json();
+        const records = Array.isArray(result.records) ? result.records : [];
+        const list = document.getElementById("signal-log-list");
+        list.replaceChildren();
+        document.getElementById("signal-log-count").textContent =
+          `${records.length} записів`;
+        if (!records.length) {
+          const empty = document.createElement("li");
+          empty.className = "empty-history";
+          empty.textContent = "Очікую дані приймача…";
+          list.append(empty);
+          return;
+        }
+        for (const record of records.slice(0, 100)) {
+          const item = document.createElement("li");
+          item.className = "history-item";
+          const time = document.createElement("time");
+          time.textContent = new Date(record.timestamp).toLocaleString();
+          const summary = document.createElement("code");
+          summary.textContent =
+            `${record.channel ?? "--"} · ` +
+            `${Number.isFinite(record.bearing_degrees) ? `${record.bearing_degrees.toFixed(1)}°` : record.bearing_status} · ` +
+            `${Number.isFinite(record.power_db) ? `${record.power_db.toFixed(1)} dB` : "— dB"} · ` +
+            `${record.payload_text || "датчики без payload"}`;
+          item.append(time, summary);
+          list.append(item);
+        }
+      } catch (error) {
+        console.warn("Could not load signal log.", error);
+      }
+    }
+
+    function median(values) {
+      const sorted = [...values].sort((a, b) => a - b);
+      if (!sorted.length) return null;
+      const middle = Math.floor(sorted.length / 2);
+      return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+    }
+
+    function validateCalibrationPoints(points) {
+      if (!Array.isArray(points) || points.length > 1000) {
+        throw new Error("Неправильний список точок калібрування.");
+      }
+      return points.map(point => {
+        if (!point || typeof point !== "object" ||
+            !Number.isFinite(point.distance) || point.distance <= 0 ||
+            !Number.isFinite(point.power)) {
+          throw new Error("Файл містить некоректну точку калібрування.");
+        }
+        return { distance: point.distance, power: point.power };
+      });
+    }
+
+    function rangeModel(power) {
+      if (calibrationPoints.length < 3 || !Number.isFinite(power)) return null;
+      const points = calibrationPoints.filter(
+        point => Number.isFinite(point.distance) && point.distance > 0 &&
+          Number.isFinite(point.power)
+      );
+      const xs = points.map(point => Math.log10(point.distance));
+      const ys = points.map(point => point.power);
+      const meanX = xs.reduce((sum, value) => sum + value, 0) / xs.length;
+      const meanY = ys.reduce((sum, value) => sum + value, 0) / ys.length;
+      const variance = xs.reduce((sum, value) => sum + (value - meanX) ** 2, 0);
+      if (variance < 1e-8) return null;
+      const slope = xs.reduce(
+        (sum, value, index) => sum + (value - meanX) * (ys[index] - meanY), 0
+      ) / variance;
+      if (slope >= -0.5) return null;
+      const intercept = meanY - slope * meanX;
+      const distance = 10 ** ((power - intercept) / slope);
+      if (!Number.isFinite(distance) || distance <= 0) return null;
+      return { distance, pathLossExponent: -slope / 10 };
+    }
+
+    function renderCalibration() {
+      const body = document.getElementById("calibration-points");
+      body.replaceChildren();
+      calibrationPoints.forEach((point, index) => {
+        const row = document.createElement("tr");
+        for (const value of [
+          `${point.distance.toFixed(2)} м`,
+          `${point.power.toFixed(1)} dB`,
+        ]) {
+          const cell = document.createElement("td");
+          cell.textContent = value;
+          row.append(cell);
+        }
+        const action = document.createElement("td");
+        const remove = document.createElement("button");
+        remove.className = "remove";
+        remove.type = "button";
+        remove.textContent = "×";
+        remove.setAttribute("aria-label", "Видалити точку калібрування");
+        remove.addEventListener("click", () => {
+          calibrationPoints.splice(index, 1);
+          saveCalibration();
+          renderCalibration();
+          renderReadouts();
+        });
+        action.append(remove);
+        row.append(action);
+        body.append(row);
+      });
+    }
+
+    function saveCalibration() {
+      const revision = ++calibrationRevision;
+      const snapshot = JSON.stringify(calibrationPoints);
+      document.getElementById("calibration-status").textContent =
+        "Збереження калібрування у файл…";
+      calibrationSaveQueue = calibrationSaveQueue.then(async () => {
+        const response = await fetch("/api/calibration", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: snapshot,
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
+        if (revision === calibrationRevision) {
+          document.getElementById("calibration-status").textContent =
+            `Збережено у файлі data/${result.file ?? "range_calibration.json"}.`;
+        }
+        return true;
+      }).catch(error => {
+        if (revision === calibrationRevision) {
+          document.getElementById("calibration-status").textContent =
+            `Не вдалося зберегти калібрування: ${error.message}`;
+        }
+        return false;
+      });
+      return calibrationSaveQueue;
+    }
+
+    async function loadCalibration() {
+      try {
+        const response = await fetch("/api/calibration", { cache: "no-store" });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
+        calibrationPoints = validateCalibrationPoints(result.points);
+        if (!result.persisted) {
+          let legacy = null;
+          try {
+            legacy = localStorage.getItem(calibrationKey);
+          } catch (error) {
+            console.warn("Could not read legacy browser calibration.", error);
+          }
+          if (legacy) {
+            calibrationPoints = validateCalibrationPoints(JSON.parse(legacy));
+            if (await saveCalibration()) {
+              try {
+                localStorage.removeItem(calibrationKey);
+              } catch (error) {
+                console.warn("Could not remove migrated browser calibration.", error);
+              }
+            }
+          } else {
+            document.getElementById("calibration-status").textContent =
+              "Додай щонайменше 3 точки для моделі дальності.";
+          }
+        } else {
+          try {
+            localStorage.removeItem(calibrationKey);
+          } catch (error) {
+            console.warn("Could not remove legacy browser calibration.", error);
+          }
+          document.getElementById("calibration-status").textContent =
+            calibrationPoints.length >= 3
+              ? `Файл завантажено: активна модель за ${calibrationPoints.length} точками.`
+              : `Файл завантажено: ${calibrationPoints.length}/3 точок.`;
+        }
+        renderCalibration();
+        renderReadouts();
+      } catch (error) {
+        document.getElementById("calibration-status").textContent =
+          `Не вдалося завантажити калібрування: ${error.message}`;
+        calibrationPoints = [];
+        renderCalibration();
+        renderReadouts();
+      }
+    }
+
+    function renderReadouts() {
+      const bearing = filteredBearing;
+      const power = latest?.power_db;
+      const bearingText = Number.isFinite(bearing)
+        ? `${bearing > 0 ? "+" : ""}${bearing.toFixed(1)}°`
+        : "—";
+      document.getElementById("bearing").textContent = bearingText;
+      document.getElementById("power").textContent =
+        Number.isFinite(power) ? power.toFixed(1) : "—";
+      document.getElementById("channel").textContent = latest?.channel ?? "—";
+      const rx1Power = latest?.rx1_power_db;
+      const rx2Power = latest?.rx2_power_db;
+      document.getElementById("channel-power").textContent =
+        `${Number.isFinite(rx1Power) ? rx1Power.toFixed(1) : "—"} / ` +
+        `${Number.isFinite(rx2Power) ? rx2Power.toFixed(1) : "—"} dB`;
+      document.getElementById("channel-packets").textContent =
+        `${latest?.rx1_decoded_packets ?? 0} / ${latest?.rx2_decoded_packets ?? 0}`;
+      const ageSeconds = Number.isFinite(latest?.timestamp)
+        ? Math.max(0, Date.now() / 1000 - latest.timestamp)
+        : Infinity;
+      const bearingAgeSeconds = Number.isFinite(lastValidBearingTimestamp)
+        ? Math.max(0, Date.now() / 1000 - lastValidBearingTimestamp)
+        : Infinity;
+      const receiverStatus = document.getElementById("receiver-status");
+      const sdrStatus = document.getElementById("sdr-status");
+      const isSdrConnected = latest?.sdr_status === "connected";
+      const sdrStateLabels = {
+        connecting: "підключення…",
+        connected: "підключено",
+        reconnecting: "перепідключення…",
+        disconnected: "не підключено",
+      };
+      const sdrLocation = latest?.sdr_uri ? ` · ${latest.sdr_uri}` : "";
+      const sdrError = latest?.sdr_error ? ` · ${latest.sdr_error}` : "";
+      sdrStatus.classList.toggle("stale", !isSdrConnected);
+      sdrStatus.textContent =
+        `SDR: ${sdrStateLabels[latest?.sdr_status] ?? "підключення…"}${sdrLocation}${sdrError}`;
+      receiverStatus.classList.toggle("stale", ageSeconds > 1);
+      receiverStatus.textContent = latest?.sequence === 0
+        ? "Очікування пакетів…"
+        : ageSeconds > 1
+          ? `Дані застаріли (${ageSeconds.toFixed(1)} с); очікую новий пакет`
+          : `bearing=${latest?.bearing_status ?? "waiting"}`;
+
+      const model = rangeModel(power);
+      document.getElementById("distance").textContent =
+        model ? `≈ ${model.distance.toFixed(1)} м` : "потрібні 3 точки";
+      document.getElementById("add-point").disabled =
+        !Number.isFinite(power) || powerSamples.length < 3;
+      renderAntenna();
+      updateDirectionArrow(bearing, bearingAgeSeconds <= 1);
+      updateDroneTelemetry(latest);
+    }
+
+    async function poll() {
+      try {
+        const [stateResponse, historyResponse] = await Promise.all([
+          fetch("/api/state", { cache: "no-store" }),
+          fetch(
+            `/api/history?packets_after=${lastPacketSequence}&spectra_after=${lastSpectrumSequence}`,
+            { cache: "no-store" }
+          ),
+        ]);
+        if (!stateResponse.ok) throw new Error(`state HTTP ${stateResponse.status}`);
+        if (!historyResponse.ok) throw new Error(`history HTTP ${historyResponse.status}`);
+        latest = await stateResponse.json();
+        const history = await historyResponse.json();
+        lastSuccessfulDashboardResponseAt = Date.now();
+        if (
+          Number.isFinite(latest.camera_frame_sequence) &&
+          latest.camera_frame_sequence > lastCameraFrameSequence
+        ) {
+          lastCameraFrameSequence = latest.camera_frame_sequence;
+          cameraLastFrameAt = Date.now();
+          cameraStreamState = "active";
+          document.getElementById("camera-stream").hidden = false;
+          document.getElementById("camera-stream-status").hidden = true;
+        }
+        for (const packet of history.packets) {
+          packetHistory.push(packet);
+          lastPacketSequence = Math.max(lastPacketSequence, packet.sequence);
+        }
+        if (packetHistory.length > 100) packetHistory.splice(0, packetHistory.length - 100);
+        for (const frame of history.spectra) {
+          spectrumHistory.push(frame);
+          lastSpectrumSequence = Math.max(lastSpectrumSequence, frame.sequence);
+        }
+        if (spectrumHistory.length > 180) {
+          spectrumHistory.splice(0, spectrumHistory.length - 180);
+        }
+        if (startScreen.classList.contains("active")) {
+          renderStartWaterfall();
+        }
+        updateBearingFilter(latest);
+        pollDelayMs = pollIntervalMs;
+        if (latest.sequence > lastSequence && Number.isFinite(latest.power_db)) {
+          powerSamples.push({ timestamp: Date.now(), value: latest.power_db });
+          if (powerSamples.length > 100) powerSamples.shift();
+          lastSequence = latest.sequence;
+        }
+        const cutoff = Date.now() - 5000;
+        while (powerSamples.length && powerSamples[0].timestamp < cutoff) {
+          powerSamples.shift();
+        }
+        renderReadouts();
+        renderPacketHistory();
+        renderWaterfall();
+      } catch (error) {
+        const status = document.getElementById("receiver-status");
+        status.textContent = `Немає зв’язку з приймачем: ${error.message}`;
+        status.classList.add("stale");
+        const bearingAgeSeconds = Number.isFinite(lastValidBearingTimestamp)
+          ? Math.max(0, Date.now() / 1000 - lastValidBearingTimestamp)
+          : Infinity;
+        updateDirectionArrow(
+          filteredBearing,
+          bearingAgeSeconds <= 1
+        );
+        pollDelayMs = Math.min(pollDelayMs * 2, 1000);
+      }
+      window.setTimeout(poll, pollDelayMs);
+    }
+
+    document.getElementById("calibration-form").addEventListener("submit", event => {
+      event.preventDefault();
+      const distance = Number(document.getElementById("known-distance").value);
+      const recentPowers = powerSamples.map(sample => sample.value);
+      const power = median(recentPowers);
+      if (!Number.isFinite(distance) || distance <= 0 || !Number.isFinite(power)) return;
+      calibrationPoints.push({ distance, power });
+      saveCalibration();
+      renderCalibration();
+      renderReadouts();
+    });
+
+    document.getElementById("clear-points").addEventListener("click", () => {
+      calibrationPoints = [];
+      saveCalibration();
+      renderCalibration();
+      renderReadouts();
+    });
+
+    document.getElementById("waterfall-channel").addEventListener("change", renderWaterfall);
+
+    async function sendAntennaControl(command) {
+      const status = document.getElementById("antenna-status");
+      try {
+        const response = await fetch("/api/antenna/control", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(command),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
+        renderAntenna(result.antenna);
+        if (Number.isFinite(command.angle)) {
+          const angleStep = Number.isFinite(result.antenna.angle_step_degrees)
+            ? result.antenna.angle_step_degrees
+            : 1;
+          const targetAngle = Math.round(
+            result.antenna.target_angle / angleStep
+          ) * angleStep;
+          status.textContent = result.antenna.status === "connected"
+            ? `Кут ${formatAngle(targetAngle, angleStep)} відправлено; очікую підтвердження.`
+            : `Кут ${formatAngle(targetAngle, angleStep)} у черзі до відновлення з'єднання.`;
+        } else if (Number.isFinite(command.angle_step_degrees)) {
+          status.textContent =
+            `Крок кута: ${formatAngle(result.antenna.angle_step_degrees, 1)}.`;
+        }
+      } catch (error) {
+        renderAntenna(latest?.antenna);
+        status.textContent = `Помилка керування антеною: ${error.message}`;
+        status.classList.add("stale");
+      }
+    }
+
+    document.getElementById("auto-tracking").addEventListener("change", event => {
+      const slider = document.getElementById("servo-angle-slider");
+      slider.disabled = event.currentTarget.checked;
+      sendAntennaControl({ auto_tracking: event.currentTarget.checked });
+    });
+    document.getElementById("reverse-servo-direction").addEventListener("change", event => {
+      sendAntennaControl({ reverse_direction: event.currentTarget.checked });
+    });
+    document.getElementById("servo-angle-step-settings").addEventListener("change", event => {
+      sendAntennaControl({
+        angle_step_degrees: Number(event.currentTarget.value),
+      });
+    });
+    document.getElementById("tracking-smoothing").addEventListener("change", event => {
+      const value = Number(event.currentTarget.value);
+      bearingSmoothing = value;
+      sendAntennaControl({
+        tracking_smoothing: value,
+      });
+    });
+    document.getElementById("servo-angle-slider").addEventListener("pointerdown", () => {
+      if (!document.getElementById("auto-tracking").checked) {
+        manualSliderDragging = true;
+      }
+    });
+    document.getElementById("servo-angle-slider").addEventListener("input", event => {
+      const step = Number(document.getElementById("servo-angle-step-settings").value);
+      document.getElementById("servo-angle").textContent =
+        formatAngle(Number(event.currentTarget.value), step);
+    });
+    document.getElementById("servo-angle-slider").addEventListener("change", event => {
+      manualSliderDragging = false;
+      if (document.getElementById("auto-tracking").checked) return;
+      sendAntennaControl({
+        angle: Number(event.currentTarget.value),
+      });
+    });
+
+    const startScreen = document.getElementById("start-screen");
+    const blackScreen = document.getElementById("black-screen");
+    const mainPage = document.querySelector("main");
+    const scanBands = [
+      { mhz: 433, hz: 433_000_000, canvas: "start-waterfall-433" },
+      { mhz: 900, hz: 900_000_000, canvas: "start-waterfall-900" },
+      { mhz: 2400, hz: 2_400_000_000, canvas: "start-waterfall-2400" },
+    ];
+    let fixedFrequencyHz = 2_441_000_000;
+    let scanBandIndex = 0;
+    let previousScreenMode = "dashboard";
+    let screenMode = "start";
+
+    async function setReceiverMode(mode) {
+      const frequencyHz = mode === "fixed" ? fixedFrequencyHz : scanBands[scanBandIndex].hz;
+      try {
+        await fetch("/api/receiver/mode", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mode, frequency_hz: frequencyHz }),
+        });
+      } catch (error) {
+        console.error("Could not switch receiver mode.", error);
+      }
+    }
+
+    function setScreenMode(mode) {
+      if (mode !== "black") previousScreenMode = mode;
+      screenMode = mode;
+      startScreen.classList.toggle("active", mode === "start");
+      blackScreen.classList.toggle("active", mode === "black");
+      mainPage.hidden = mode === "black" || mode === "start";
+      mainPage.classList.remove("waterfall-only");
+      if (mode === "start") setReceiverMode("scan");
+      if (mode === "dashboard") setReceiverMode("fixed");
+    }
+
+    window.addEventListener("keydown", event => {
+      if (event.key === "0") {
+        if (screenMode === "black") {
+          setScreenMode(previousScreenMode);
+        } else {
+          setScreenMode("black");
+        }
+      } else if (event.key === "1") {
+        setScreenMode("start");
+      } else if (event.key === "2") {
+        setScreenMode("dashboard");
+      }
+    });
+
+    function renderStartWaterfall() {
+      if (!startScreen.classList.contains("active")) return;
+      scanBands.forEach(band => {
+        const target = document.getElementById(band.canvas);
+        const card = document.getElementById(
+          band.mhz === 433 ? "start-card-433"
+            : band.mhz === 900 ? "start-card-900"
+              : "start-card-2400"
+        );
+        card.classList.toggle("active", band === scanBands[scanBandIndex]);
+        const context = target.getContext("2d");
+        context.clearRect(0, 0, target.width, target.height);
+        context.fillStyle = "#050a12";
+        context.fillRect(0, 0, target.width, target.height);
+        if (band !== scanBands[scanBandIndex]) return;
+
+        const frames = spectrumHistory.filter(frame =>
+          Math.abs(frame.center_frequency - band.hz) <= frame.sample_rate
+        ).slice(-target.height);
+        if (!frames.length) return;
+        const values = frames.flatMap(frame => selectedSpectrumValues(frame));
+        values.sort((a, b) => a - b);
+        const minimum = values[Math.floor((values.length - 1) * 0.1)];
+        const maximum = Math.max(minimum + 1, values[Math.floor((values.length - 1) * 0.98)]);
+        const image = context.createImageData(target.width, target.height);
+        const top = target.height - frames.length;
+        frames.forEach((frame, rowIndex) => {
+          const rowValues = selectedSpectrumValues(frame);
+          for (let x = 0; x < target.width; x += 1) {
+            const value = rowValues[Math.min(
+              rowValues.length - 1,
+              Math.floor(x * rowValues.length / target.width)
+            )];
+            const [red, green, blue] = waterfallColor(value, minimum, maximum);
+            const offset = ((top + rowIndex) * target.width + x) * 4;
+            image.data[offset] = red;
+            image.data[offset + 1] = green;
+            image.data[offset + 2] = blue;
+            image.data[offset + 3] = 255;
+          }
+        });
+        context.putImageData(image, 0, 0);
+      });
+    }
+
+    setInterval(() => {
+      if (!startScreen.classList.contains("active")) return;
+      scanBandIndex = (scanBandIndex + 1) % scanBands.length;
+      setReceiverMode("scan");
+      renderStartWaterfall();
+    }, 1000);
+    setReceiverMode("scan");
+    renderStartWaterfall();
+
+    async function loadCameraStream() {
+      const cameraImage = document.getElementById("camera-stream");
+      const cameraStatus = document.getElementById("camera-stream-status");
+      let cameraStreamStartedAt = 0;
+      cameraImage.addEventListener("error", () => {
+        cameraStreamState = "failed";
+        cameraImage.hidden = true;
+        cameraStatus.textContent = "Відео не доступне";
+        cameraStatus.hidden = false;
+      });
+      cameraImage.addEventListener("load", () => {
+        cameraStreamState = "active";
+        cameraLastFrameAt = Date.now();
+        cameraImage.hidden = false;
+        cameraStatus.hidden = true;
+      });
+      window.setInterval(() => {
+        if (cameraStreamState !== "loading" && cameraStreamState !== "active") {
+          return;
+        }
+        const lastFrameAt = cameraLastFrameAt || cameraStreamStartedAt;
+        if (Date.now() - lastFrameAt < 4000) return;
+        cameraStreamState = "stale";
+        cameraImage.hidden = true;
+        cameraStatus.textContent = "Відео не оновлюється";
+        cameraStatus.hidden = false;
+      }, 500);
+
+      try {
+        const response = await fetch("/api/config", { cache: "no-store" });
+        if (!response.ok) throw new Error(`config HTTP ${response.status}`);
+        const config = await response.json();
+        const spacingInput = document.getElementById("antenna-spacing-mm");
+        spacingInput.value = config.antenna_spacing_mm;
+        spacingInput.max = config.maximum_antenna_spacing_mm;
+        if (Number.isFinite(config.fixed_frequency_hz) && config.fixed_frequency_hz > 0) {
+          fixedFrequencyHz = config.fixed_frequency_hz;
+        }
+        document.getElementById("receiver-config-status").textContent =
+          `Максимум для цієї частоти: ${Number(config.maximum_antenna_spacing_mm).toFixed(1)} мм.`;
+        if (typeof config.camera_stream_url === "string" && config.camera_stream_url) {
+          cameraStreamState = "loading";
+          cameraStreamStartedAt = Date.now();
+          cameraStatus.textContent = "Очікую відео…";
+          cameraStatus.hidden = false;
+          cameraImage.src = "/api/camera-stream";
+        }
+      } catch (error) {
+        console.error("Could not load camera stream configuration.", error);
+        document.getElementById("receiver-config-status").textContent =
+          `Не вдалося завантажити налаштування приймача: ${error.message}`;
+      }
+    }
+
+    document.getElementById("receiver-config-form").addEventListener("submit", async event => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const spacing = Number(document.getElementById("antenna-spacing-mm").value);
+      const recalibrate = event.submitter?.dataset.recalibrate === "true";
+      const status = document.getElementById("receiver-config-status");
+      const buttons = [...form.querySelectorAll("button")];
+      buttons.forEach(button => { button.disabled = true; });
+      status.textContent = recalibrate
+        ? "Запитую перекалібрування приймача…"
+        : "Застосовую відстань між антенами…";
+      try {
+        const response = await fetch("/api/receiver/config", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            antenna_spacing_mm: spacing,
+            recalibrate,
+          }),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
+        filteredBearing = null;
+        lastBearingTimestamp = null;
+        lastValidBearingTimestamp = null;
+        status.textContent = recalibrate
+          ? `Перекалібрування запущено для відстані ${spacing} мм. Тримай передавач нерухомо перед антенами.`
+          : `Відстань між антенами встановлено: ${spacing} мм.`;
+      } catch (error) {
+        status.textContent = `Не вдалося змінити налаштування: ${error.message}`;
+      } finally {
+        buttons.forEach(button => { button.disabled = false; });
+      }
+    });
+
+    renderCalibration();
+    renderPacketHistory();
+    renderWaterfall();
+    loadCameraStream();
+    loadCalibration();
+    loadSignalLog();
+    window.setInterval(loadSignalLog, 2000);
+    poll();
+    if (window.parent !== window) {
+      const announceDashboardReady = () => {
+        if (Date.now() - lastSuccessfulDashboardResponseAt > 2500) return;
+        window.parent.postMessage(
+          { type: "direction-finder-heartbeat" },
+          "*"
+        );
+      };
+      window.setInterval(announceDashboardReady, 1000);
+    }
+  </script>
+</body>
+</html>
