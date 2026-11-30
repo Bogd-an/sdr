@@ -150,9 +150,9 @@ SNR_{dB}=P_{signal,dBm}-P_{noise,dBm}.
 9. Визначення центральної частоти, ширини смуги та рівня.
 10. Запис результату з GPS-координатами.
 
-## 3.10. Моделювання впливу смугової фільтрації в MATLAB
+## 3.10. Моделювання впливу смугової фільтрації мовою Python
 
-Для перевірки математичної моделі та наочного демонстрування впливу вхідної фільтрації доцільно виконати комп’ютерне моделювання в середовищі MATLAB. Мета моделювання — показати, як смуговий фільтр виділяє корисний сигнал у заданому діапазоні та зменшує вплив позасмугової завади.
+Для перевірки математичної моделі та наочного демонстрування впливу вхідної фільтрації використано Python, NumPy та Matplotlib. Модель показує, як смуговий фільтр виділяє корисний сигнал у заданому діапазоні та зменшує вплив позасмугової завади.
 
 У моделі формується сумарний сигнал, який складається з трьох компонентів:
 
@@ -160,110 +160,118 @@ SNR_{dB}=P_{signal,dBm}-P_{noise,dBm}.
 2. потужної позасмугової завади з частотою 98 МГц, що імітує FM-радіомовлення;
 3. білого шуму.
 
-Після цього до сигналу застосовується цифрова модель смугового фільтра, що імітує роботу вхідного VHF BPF-фільтра. Результатом моделювання є порівняння спектра до та після фільтрації, а також оцінка зміни співвідношення сигнал/шум.
+Після цього до сигналу застосовується цифрова модель FIR-смугового фільтра, що імітує роботу вхідного VHF BPF-фільтра. Результатом є порівняння спектра до та після фільтрації, оцінка рівня позасмугової завади й шумового фону в смузі пропускання.
 
-**Лістинг 3.1 — MATLAB-модель впливу смугової фільтрації на SDR-сигнал**
+**Лістинг 3.1 — Python-модель впливу смугової фільтрації на SDR-сигнал**
 
-```matlab
-% MATLAB-модель приймання SDR-сигналу з вхідною смуговою фільтрацією
-% Мета: показати вплив BPF-фільтра на корисний сигнал 145 МГц
-% та позасмугову заваду 98 МГц.
+```python
+import numpy as np
+import matplotlib.pyplot as plt
 
-clear; clc; close all;
 
-%% Параметри моделювання
-Fs = 10e6;              % частота дискретизації моделі, Гц
-N  = 2^15;              % кількість відліків
-T  = N/Fs;              % тривалість реалізації
-t  = (0:N-1)/Fs;        % часовий вектор
+sample_rate = 10e6
+sample_count = 2**15
+time = np.arange(sample_count) / sample_rate
 
-% У моделі використовується перенесення частот у базову смугу.
-% Корисний сигнал 145 МГц після змішування розташований на +1 МГц.
-% Завада FM-діапазону після змішування умовно розташована на -3 МГц.
-f_sig = 1.0e6;          % корисний сигнал у базовій смузі
-f_int = -3.0e6;         % позасмугова завада
+# Перенесений у базову смугу сигнал відповідає частоті 145 МГц.
+signal_frequency = 1.0e6
+interference_frequency = -3.0e6
+signal_amplitude = 0.15
+interference_amplitude = 0.80
+noise_amplitude = 0.08
 
-A_sig = 0.15;           % амплітуда корисного сигналу
-A_int = 0.80;           % амплітуда завади
-noise_amp = 0.08;       % рівень шуму
+rng = np.random.default_rng(2026)
+signal = signal_amplitude * np.exp(2j * np.pi * signal_frequency * time)
+interference = interference_amplitude * np.exp(
+    2j * np.pi * interference_frequency * time
+)
+noise = noise_amplitude * (
+    rng.standard_normal(sample_count) + 1j * rng.standard_normal(sample_count)
+)
+received = signal + interference + noise
 
-%% Формування комплексного IQ-сигналу
-s = A_sig * exp(1j*2*pi*f_sig*t);      % корисний сигнал
-i = A_int * exp(1j*2*pi*f_int*t);      % позасмугова завада
-n = noise_amp * (randn(1,N) + 1j*randn(1,N));
+# FIR-смуговий фільтр 0.6–1.4 МГц, побудований методом вікон.
+filter_order = 120
+tap_index = np.arange(filter_order + 1) - filter_order / 2
+low_cutoff = 0.6e6
+high_cutoff = 1.4e6
+fir = (
+    2 * high_cutoff / sample_rate
+    * np.sinc(2 * high_cutoff / sample_rate * tap_index)
+    - 2 * low_cutoff / sample_rate
+    * np.sinc(2 * low_cutoff / sample_rate * tap_index)
+)
+fir *= np.hamming(filter_order + 1)
 
-x = s + i + n;                          % сигнал на вході приймача
+# Нормування підсилення фільтра на частоті корисного сигналу.
+signal_response = np.sum(
+    fir * np.exp(-2j * np.pi * signal_frequency / sample_rate * tap_index)
+)
+fir /= abs(signal_response)
+filtered = np.convolve(received, fir, mode="same")
 
-%% Проєктування цифрового BPF-фільтра
-% Смуга пропускання: 0.6...1.4 МГц навколо корисного сигналу
-bpFilt = designfilt('bandpassfir', ...
-    'FilterOrder', 120, ...
-    'CutoffFrequency1', 0.6e6, ...
-    'CutoffFrequency2', 1.4e6, ...
-    'SampleRate', Fs);
+window = np.hanning(sample_count)
+frequency = np.fft.fftshift(np.fft.fftfreq(sample_count, d=1 / sample_rate))
+spectrum_before = np.fft.fftshift(np.fft.fft(received * window))
+spectrum_after = np.fft.fftshift(np.fft.fft(filtered * window))
+reference_level = np.max(np.abs(spectrum_before))
+spectrum_before_db = 20 * np.log10(np.abs(spectrum_before) / reference_level + 1e-12)
+spectrum_after_db = 20 * np.log10(np.abs(spectrum_after) / reference_level + 1e-12)
 
-% Фільтрація сигналу
-y = filter(bpFilt, x);
+signal_index = np.argmin(np.abs(frequency - signal_frequency))
+interference_index = np.argmin(np.abs(frequency - interference_frequency))
+passband_noise = (
+    (frequency >= low_cutoff)
+    & (frequency <= high_cutoff)
+    & (np.abs(frequency - signal_frequency) > 5 * sample_rate / sample_count)
+)
+noise_before_db = np.median(spectrum_before_db[passband_noise])
+noise_after_db = np.median(spectrum_after_db[passband_noise])
+snr_before_db = spectrum_before_db[signal_index] - noise_before_db
+snr_after_db = spectrum_after_db[signal_index] - noise_after_db
+interference_suppression_db = (
+    spectrum_before_db[interference_index] - spectrum_after_db[interference_index]
+)
 
-%% Розрахунок спектрів
-win = hann(N).';
-X = fftshift(fft(x .* win));
-Y = fftshift(fft(y .* win));
-f = (-N/2:N/2-1)*(Fs/N);
+print(f"In-band SNR before filtering: {snr_before_db:.2f} dB")
+print(f"In-band SNR after filtering:  {snr_after_db:.2f} dB")
+print(f"Out-of-band interference suppression: {interference_suppression_db:.2f} dB")
 
-Xdb = 20*log10(abs(X)/max(abs(X)) + 1e-12);
-Ydb = 20*log10(abs(Y)/max(abs(X)) + 1e-12);
+figure, axes = plt.subplots(2, 1, figsize=(10, 7), sharex=True)
+axes[0].plot(frequency / 1e6, spectrum_before_db, linewidth=0.8)
+axes[0].set_title("Spectrum before filtering")
+axes[0].set_ylabel("Relative level, dB")
+axes[0].set_xlim(-5, 5)
+axes[0].set_ylim(-110, 5)
+axes[0].grid(True)
 
-%% Оцінка SNR до та після фільтрації
-% У спрощеній моделі рівень сигналу шукається біля f_sig,
-% а шумова підлога оцінюється як медіана спектра.
-[~, idxSig] = min(abs(f - f_sig));
+axes[1].plot(frequency / 1e6, spectrum_after_db, linewidth=0.8)
+axes[1].set_title("Spectrum after FIR band-pass filtering")
+axes[1].set_xlabel("Frequency, MHz")
+axes[1].set_ylabel("Relative level, dB")
+axes[1].set_xlim(-5, 5)
+axes[1].set_ylim(-110, 5)
+axes[1].grid(True)
 
-signal_before = Xdb(idxSig);
-noise_before  = median(Xdb);
-snr_before    = signal_before - noise_before;
-
-signal_after = Ydb(idxSig);
-noise_after  = median(Ydb);
-snr_after    = signal_after - noise_after;
-
-fprintf('SNR до фільтрації: %.2f dB\n', snr_before);
-fprintf('SNR після фільтрації: %.2f dB\n', snr_after);
-
-%% Побудова графіків
-figure('Name','Спектр сигналу до та після BPF-фільтрації');
-
-subplot(2,1,1);
-plot(f/1e6, Xdb, 'LineWidth', 1);
-grid on;
-xlabel('Частота, МГц');
-ylabel('Рівень, дБ');
-title('Спектр сигналу до фільтрації');
-xlim([-5 5]);
-ylim([-100 5]);
-
-subplot(2,1,2);
-plot(f/1e6, Ydb, 'LineWidth', 1);
-grid on;
-xlabel('Частота, МГц');
-ylabel('Рівень, дБ');
-title('Спектр сигналу після смугової фільтрації');
-xlim([-5 5]);
-ylim([-100 5]);
+figure.tight_layout()
+figure.savefig("signal_filtering.png", dpi=160)
 ```
 
-Після виконання наведеної програми очікується, що на першому графіку буде видно корисний сигнал та потужну позасмугову заваду. На другому графіку після застосування BPF-фільтра рівень завади має суттєво зменшитися, тоді як корисний сигнал у смузі пропускання залишиться помітним.
 
-**Рисунок 3.1 — Місце для графіка спектра сигналу до фільтрації**
 
-> Тут у фінальній версії роботи необхідно вставити графік, отриманий у MATLAB: спектр сигналу до застосування смугового фільтра.
 
-**Рисунок 3.2 — Місце для графіка спектра сигналу після BPF-фільтрації**
+<!-- md-listing-results:start -->
 
-> Тут у фінальній версії роботи необхідно вставити графік, отриманий у MATLAB: спектр сигналу після застосування смугового фільтра.
+![Графік лістингу 1](./images/listings/04_rozdil3_listing_01_signal_filtering.png)
 
-За результатами моделювання можна зробити висновок, що навіть проста смугова фільтрація покращує умови виявлення корисного сигналу. Така модель безпосередньо відповідає структурі комплексу, оскільки в реальному пристрої аналоговий BPF-фільтр виконує подібну функцію до оцифрування сигналу SDR-модулем. MATLAB-модель також може бути використана для підбору орієнтовної смуги пропускання фільтра перед його практичним виготовленням.
+![Результат виконання лістингу 1](./images/listings/04_rozdil3_listing_01_output.svg)
+
+<!-- md-listing-results:end -->
+
+Для відтворюваності генератор шуму має фіксований початковий стан. Модель оцінює шум лише в смузі пропускання, а придушення позасмугової складової показує окремо; тому зменшення завади поза смугою не подається як штучне покращення внутрішньосмугового SNR. Графік і числовий результат виконання лістингу наведено безпосередньо після коду.
+
+Модель демонструє, що смуговий фільтр зменшує позасмугову складову, залишаючи корисний сигнал у смузі пропускання. Це відповідає призначенню аналогового BPF перед SDR-модулем; фактичні характеристики фізичного фільтра потрібно підтвердити вимірюваннями.
 
 ## 3.11. Висновки до розділу
 
-Математична модель підтверджує, що вхідна фільтрація є не лише конструктивним покращенням, а й обґрунтованим способом підвищення якості приймання. Для практичного використання основні формули цього розділу систематизовано в додатку А. Зменшення смуги та придушення позасмугових сигналів знижує шумову потужність, зменшує ризик перевантаження АЦП і підвищує ймовірність виявлення слабких сигналів. Додаткове MATLAB-моделювання дозволяє наочно показати вплив BPF-фільтрації на спектр сигналу та може бути використане як підготовчий етап перед виготовленням фізичного фільтра.
+Математична модель обґрунтовує застосування вхідної фільтрації для зменшення рівня позасмугових сигналів до оцифрування. Основні формули систематизовано в додатку А. Звуження смуги зменшує шумову потужність у приймачі, а придушення позасмугових складових може зменшити ризик перевантаження АЦП. Python-модель наочно демонструє ці ефекти та може використовуватися для підготовки вимірювань фізичного фільтра.
