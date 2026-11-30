@@ -35,7 +35,6 @@ flowchart LR
 
 Робоча назва програми: **SDR Control**.
 
----
 
 ## Д.3. Технічне завдання на програмне забезпечення
 
@@ -83,6 +82,8 @@ flowchart LR
 
 Для реалізації доцільно використати:
 
+**Таблиця Д.1 – Рекомендований стек технологій програмного забезпечення**
+
 | Компонент | Варіант реалізації |
 |---|---|
 | Мова програмування | Python |
@@ -96,7 +97,6 @@ flowchart LR
 
 Python обрано через швидкість розробки, простоту інтеграції з SDR-бібліотеками та наявність якісних бібліотек для побудови графічного інтерфейсу.
 
----
 
 ## Д.4. Загальна архітектура ПЗ
 
@@ -166,7 +166,6 @@ flowchart TD
 - IQ-фрагментів;
 - налаштувань сесії.
 
----
 
 ## Д.5. Use Case діаграма
 
@@ -183,7 +182,6 @@ flowchart LR
     Operator --> UC9[Переглянути GPS]
 ```
 
----
 
 ## Д.6. Логіка роботи програми
 
@@ -210,7 +208,6 @@ flowchart TD
     P --> G
 ```
 
----
 
 ## Д.7. Станова діаграма
 
@@ -228,7 +225,6 @@ stateDiagram-v2
     Idle --> [*]: Exit
 ```
 
----
 
 ## Д.8. Макет користувацького інтерфейсу
 
@@ -261,7 +257,6 @@ stateDiagram-v2
 +---------------------------------------------------------------+
 ```
 
----
 
 ## Д.9. Алгоритм обчислення рівня сигналу
 
@@ -288,7 +283,6 @@ flowchart TD
     I --> J[Оновити UI]
 ```
 
----
 
 ### Д.9.1. Алгоритм фазового аналізу двох каналів
 
@@ -365,7 +359,6 @@ recording:
   output_dir: ./logs
 ```
 
----
 
 ## Д.11. Мінімальний приклад програмної логіки
 
@@ -374,6 +367,7 @@ recording:
 ```python
 import json
 
+import matplotlib.pyplot as plt
 import numpy as np
 
 
@@ -426,7 +420,21 @@ if __name__ == "__main__":
         for key in ("signal_level_db", "noise_floor_db", "snr_db", "peak_offset_hz")
     }
     print(json.dumps(summary, indent=2))
+
+    figure, axis = plt.subplots(figsize=(10, 5))
+    axis.plot(result["freqs_hz"] / 1e6, result["spectrum_db"], linewidth=0.8)
+    axis.set_title("Spectrum of the model IQ sample")
+    axis.set_xlabel("Frequency offset, MHz")
+    axis.set_ylabel("Relative level, dB")
+    axis.grid(True)
+    figure.tight_layout()
+    figure.savefig("signal_processor_spectrum.png", dpi=160)
 ```
+
+
+
+
+
 
 
 
@@ -434,13 +442,14 @@ if __name__ == "__main__":
 
 <!-- md-listing-results:start -->
 
+![Графік лістингу 1](./images/listings/13_dodatok_e_software_ui_listing_01_signal_processor_spectrum.png)
+
 ![Результат виконання лістингу 1](./images/listings/13_dodatok_e_software_ui_listing_01_output.svg)
 
 <!-- md-listing-results:end -->
 
 Приклад формує відтворювану IQ-послідовність із тоном і шумом, виконує спектральну обробку та друкує зведені показники. Графічне подання результату виконання додається після лістингу.
 
----
 
 ## Д.12. Формат CSV-журналу
 
@@ -449,9 +458,10 @@ time,latitude,longitude,frequency_hz,filter,signal_db,noise_db,snr_db,phase_diff
 2026-05-10T12:01:03,50.4501,30.5234,145500000,vhf_bpf,-67,-88,21,,,false,voice signal
 ```
 
----
 
 ## Д.13. Етапи розробки ПЗ
+
+**Таблиця Д.2 – Етапи розроблення програмного забезпечення**
 
 | Етап | Зміст | Результат |
 |---|---|---|
@@ -464,7 +474,6 @@ time,latitude,longitude,frequency_hz,filter,signal_db,noise_db,snr_db,phase_diff
 | 7 | Керування фільтрами | Вибір bypass/FM-notch/BPF |
 | 8 | Польове тестування | Перевірка приймання та пеленгування з реальною антенною базою |
 
----
 
 ## Д.14. Висновок до додатка
 

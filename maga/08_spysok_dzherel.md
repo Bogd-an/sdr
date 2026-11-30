@@ -51,3 +51,29 @@
 25. КПІ ім. Ігоря Сікорського. Рекомендації до структури та змісту кваліфікаційних робіт здобувачів ступеня бакалавра та магістра. — Київ, 2026.
 
 26. Кравченко М. О., Бояринова К. О., Копішинська К. О., Погребняк А. Ю., Ситник Н. І., Юдіна Н. В. Розробка стартап-проєктів: рекомендації до виконання розділу магістерських дисертацій: навчальний посібник. — Київ: КПІ ім. Ігоря Сікорського, 2025. — 36 с.
+
+27. Analog Devices. ADALM-PLUTO SDR Active Learning Module [Електронний ресурс]. — Режим доступу: https://wiki.analog.com/university/tools/pluto
+
+28. Analog Devices. AD9361/AD9363/AD9364 RF Agile Transceiver Linux Device Driver [Електронний ресурс]. — Режим доступу: https://developer.analog.com/docs/linux/drivers/iio-transceiver/ad9361.html
+
+29. Analog Devices. AD9361 and AD9364 RF Agile Transceiver: Data Sheets [Електронний ресурс]. — Режим доступу: https://www.analog.com/en/products/ad9361.html
+
+30. Analog Devices. libiio: Cross-platform library for interfacing with local and remote Linux IIO devices [Електронний ресурс]. — GitHub. — Режим доступу: https://github.com/analogdevicesinc/libiio
+
+31. Analog Devices. pyadi-iio: Python interfaces for ADI hardware with IIO drivers [Електронний ресурс]. — GitHub. — Режим доступу: https://github.com/analogdevicesinc/pyadi-iio
+
+32. Harris F. J. On the use of windows for harmonic analysis with the discrete Fourier transform // Proceedings of the IEEE. — 1978. — Vol. 66, No. 1. — P. 51–83. — DOI: 10.1109/PROC.1978.10837.
+
+33. Welch P. D. The use of fast Fourier transform for estimation of power spectra // IEEE Transactions on Audio and Electroacoustics. — 1967. — Vol. 15, No. 2. — P. 70–73. — DOI: 10.1109/TAU.1967.1161901.
+
+34. Richards M. A., Scheer J. A., Holm W. A. Principles of Modern Radar: Basic Principles. — Raleigh: SciTech Publishing, 2010.
+
+35. GNU Radio Project. GNU Radio Documentation [Електронний ресурс]. — Режим доступу: https://www.gnuradio.org/doc/
+
+36. NumPy Developers. NumPy FFT documentation [Електронний ресурс]. — Режим доступу: https://numpy.org/doc/stable/reference/routines.fft.html
+
+37. SciPy Developers. SciPy Signal Processing documentation [Електронний ресурс]. — Режим доступу: https://docs.scipy.org/doc/scipy/reference/signal.html
+
+38. Raspberry Pi. Raspberry Pi CM5 Documentation [Електронний ресурс]. — Режим доступу: https://www.raspberrypi.com/documentation/computers/compute-module.html
+
+39. Analog Devices. Linux IIO: Industrial I/O Subsystem documentation [Електронний ресурс]. — Режим доступу: https://wiki.analog.com/software/linux/docs/iio/iio

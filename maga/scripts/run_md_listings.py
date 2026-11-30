@@ -20,7 +20,7 @@ import tempfile
 from pathlib import Path
 
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 IMAGE_DIR = ROOT / "images" / "listings"
 EXCLUDED_DIRS = {".git", ".venv", "venv", "__pycache__", "images"}
 PYTHON_FENCE = re.compile(r"(?ms)^```(?:python|py)\s*\n(.*?)^```\s*$")

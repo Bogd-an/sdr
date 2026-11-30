@@ -1,0 +1,977 @@
+#!/usr/bin/env python3
+"""Build a thesis DOCX from Markdown using a fixed KPI/DSTU front-matter template."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+import zipfile
+from pathlib import Path, PurePosixPath
+
+from docx_layout import export_pdf, format_docx_layout
+
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_TEMPLATE = ROOT / "templates" / "kpi_dstu_magister.docx"
+STATIC_SOURCE_NAMES = {
+    "00_tytul.md",
+    "00_deklaraciya.md",
+    "00_zavdannya.md",
+    "00_content.md",
+}
+DEFAULT_BODY_NAMES = [
+    "00_referat.md",
+    "00_perelik_skorochennya.md",
+    "01_vstup.md",
+    "02_rozdil1.md",
+    "03_rozdil2.md",
+    "04_rozdil3.md",
+    "05_rozdil4.md",
+    "06_rozdil5_startup.md",
+    "07_vysnovky.md",
+    "08_spysok_dzherel.md",
+    "09_dodatok_a_formuly.md",
+    "10_dodatok_b_filtry.md",
+    "11_dodatok_c_tablytsi.md",
+    "12_dodatok_d_vygotovlennya_filtriv.md",
+    "13_dodatok_e_software_ui.md",
+]
+
+W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+PR = "http://schemas.openxmlformats.org/package/2006/relationships"
+CT = "http://schemas.openxmlformats.org/package/2006/content-types"
+XML = "http://www.w3.org/XML/1998/namespace"
+NS = {"w": W, "r": R, "pr": PR, "ct": CT}
+ET.register_namespace("w", W)
+ET.register_namespace("r", R)
+ET.register_namespace("rel", PR)
+ET.register_namespace("", CT)
+
+
+def qn(namespace: str, name: str) -> str:
+    return f"{{{namespace}}}{name}"
+
+
+def pandoc_version() -> None:
+    if shutil.which("pandoc") is None:
+        raise RuntimeError("Pandoc is required. Install it from https://pandoc.org/installing.html.")
+
+
+def run_pandoc(arguments: list[str]) -> None:
+    subprocess.run(["pandoc", *arguments], check=True, cwd=ROOT)
+
+
+def _serialize_xml(element: ET.Element, default_namespace: str) -> bytes:
+    ET.register_namespace("", default_namespace)
+    return ET.tostring(element, encoding="utf-8", xml_declaration=True)
+
+
+def _set_font(run_properties: ET.Element, size: int = 28, bold: bool = False) -> None:
+    fonts = run_properties.find("w:rFonts", NS)
+    if fonts is None:
+        fonts = ET.SubElement(run_properties, qn(W, "rFonts"))
+    for key in ("ascii", "hAnsi", "eastAsia", "cs"):
+        fonts.set(qn(W, key), "Times New Roman")
+    font_size = run_properties.find("w:sz", NS)
+    if font_size is None:
+        font_size = ET.SubElement(run_properties, qn(W, "sz"))
+    font_size.set(qn(W, "val"), str(size))
+    complex_size = run_properties.find("w:szCs", NS)
+    if complex_size is None:
+        complex_size = ET.SubElement(run_properties, qn(W, "szCs"))
+    complex_size.set(qn(W, "val"), str(size))
+    bold_tag = run_properties.find("w:b", NS)
+    if bold:
+        if bold_tag is None:
+            ET.SubElement(run_properties, qn(W, "b"))
+    elif bold_tag is not None:
+        run_properties.remove(bold_tag)
+    color = run_properties.find("w:color", NS)
+    if color is None:
+        color = ET.SubElement(run_properties, qn(W, "color"))
+    color.set(qn(W, "val"), "000000")
+
+
+def _style_element(styles: ET.Element, style_id: str) -> ET.Element | None:
+    return next(
+        (
+            style
+            for style in styles.findall("w:style", NS)
+            if style.get(qn(W, "styleId")) == style_id
+        ),
+        None,
+    )
+
+
+def _add_title_style(styles: ET.Element, style_id: str, alignment: str) -> None:
+    style = _style_element(styles, style_id)
+    if style is None:
+        style = ET.SubElement(
+            styles,
+            qn(W, "style"),
+            {qn(W, "type"): "paragraph", qn(W, "styleId"): style_id},
+        )
+    name = style.find("w:name", NS)
+    if name is None:
+        name = ET.SubElement(style, qn(W, "name"))
+    name.set(qn(W, "val"), style_id)
+    based_on = style.find("w:basedOn", NS)
+    if based_on is None:
+        based_on = ET.SubElement(style, qn(W, "basedOn"))
+    based_on.set(qn(W, "val"), "Normal")
+    paragraph = style.find("w:pPr", NS)
+    if paragraph is None:
+        paragraph = ET.SubElement(style, qn(W, "pPr"))
+    ET.SubElement(paragraph, qn(W, "jc"), {qn(W, "val"): alignment})
+    ET.SubElement(
+        paragraph,
+        qn(W, "spacing"),
+        {
+            qn(W, "before"): "0",
+            qn(W, "after"): "0",
+            qn(W, "line"): "280",
+            qn(W, "lineRule"): "auto",
+        },
+    )
+    ET.SubElement(paragraph, qn(W, "ind"), {qn(W, "firstLine"): "0"})
+    run_properties = style.find("w:rPr", NS)
+    if run_properties is None:
+        run_properties = ET.SubElement(style, qn(W, "rPr"))
+    _set_font(run_properties)
+
+
+def _configure_styles(styles_xml: bytes) -> bytes:
+    styles = ET.fromstring(styles_xml)
+    normal = _style_element(styles, "Normal")
+    if normal is None:
+        raise RuntimeError("Pandoc reference document is missing the Normal style.")
+    normal_rpr = normal.find("w:rPr", NS)
+    if normal_rpr is None:
+        normal_rpr = ET.SubElement(normal, qn(W, "rPr"))
+    _set_font(normal_rpr)
+    normal_ppr = normal.find("w:pPr", NS)
+    if normal_ppr is None:
+        normal_ppr = ET.SubElement(normal, qn(W, "pPr"))
+    spacing = normal_ppr.find("w:spacing", NS)
+    if spacing is None:
+        spacing = ET.SubElement(normal_ppr, qn(W, "spacing"))
+    spacing.attrib.update(
+        {
+            qn(W, "before"): "0",
+            qn(W, "after"): "0",
+            qn(W, "line"): "360",
+            qn(W, "lineRule"): "auto",
+        }
+    )
+    indent = normal_ppr.find("w:ind", NS)
+    if indent is None:
+        indent = ET.SubElement(normal_ppr, qn(W, "ind"))
+    indent.set(qn(W, "firstLine"), "709")
+    alignment = normal_ppr.find("w:jc", NS)
+    if alignment is None:
+        alignment = ET.SubElement(normal_ppr, qn(W, "jc"))
+    alignment.set(qn(W, "val"), "both")
+    body_text = _style_element(styles, "BodyText")
+    if body_text is not None:
+        body_ppr = body_text.find("w:pPr", NS)
+        if body_ppr is None:
+            body_ppr = ET.SubElement(body_text, qn(W, "pPr"))
+        body_spacing = body_ppr.find("w:spacing", NS)
+        if body_spacing is None:
+            body_spacing = ET.SubElement(body_ppr, qn(W, "spacing"))
+        body_spacing.attrib.update(
+            {
+                qn(W, "before"): "0",
+                qn(W, "after"): "0",
+                qn(W, "line"): "360",
+                qn(W, "lineRule"): "auto",
+            }
+        )
+
+    for level in range(1, 4):
+        heading = _style_element(styles, f"Heading{level}")
+        if heading is None:
+            continue
+        heading_rpr = heading.find("w:rPr", NS)
+        if heading_rpr is None:
+            heading_rpr = ET.SubElement(heading, qn(W, "rPr"))
+        _set_font(heading_rpr, bold=True)
+        heading_ppr = heading.find("w:pPr", NS)
+        if heading_ppr is None:
+            heading_ppr = ET.SubElement(heading, qn(W, "pPr"))
+        keep_next = heading_ppr.find("w:keepNext", NS)
+        if keep_next is None:
+            ET.SubElement(heading_ppr, qn(W, "keepNext"))
+        heading_spacing = heading_ppr.find("w:spacing", NS)
+        if heading_spacing is None:
+            heading_spacing = ET.SubElement(heading_ppr, qn(W, "spacing"))
+        heading_spacing.attrib.update(
+            {qn(W, "before"): "240", qn(W, "after"): "120"}
+        )
+        if level == 1:
+            page_break = heading_ppr.find("w:pageBreakBefore", NS)
+            if page_break is None:
+                ET.SubElement(heading_ppr, qn(W, "pageBreakBefore"))
+            heading_alignment = heading_ppr.find("w:jc", NS)
+            if heading_alignment is None:
+                heading_alignment = ET.SubElement(heading_ppr, qn(W, "jc"))
+            heading_alignment.set(qn(W, "val"), "center")
+        else:
+            heading_alignment = heading_ppr.find("w:jc", NS)
+            if heading_alignment is not None:
+                heading_ppr.remove(heading_alignment)
+    toc_heading = _style_element(styles, "TOCHeading")
+    if toc_heading is not None:
+        toc_ppr = toc_heading.find("w:pPr", NS)
+        if toc_ppr is None:
+            toc_ppr = ET.SubElement(toc_heading, qn(W, "pPr"))
+        based_on = toc_heading.find("w:basedOn", NS)
+        if based_on is None:
+            based_on = ET.SubElement(toc_heading, qn(W, "basedOn"))
+        based_on.set(qn(W, "val"), "Normal")
+        alignment = toc_ppr.find("w:jc", NS)
+        if alignment is None:
+            alignment = ET.SubElement(toc_ppr, qn(W, "jc"))
+        alignment.set(qn(W, "val"), "center")
+        toc_rpr = toc_heading.find("w:rPr", NS)
+        if toc_rpr is None:
+            toc_rpr = ET.SubElement(toc_heading, qn(W, "rPr"))
+        _set_font(toc_rpr, bold=True)
+    for level in range(1, 4):
+        _add_title_style(styles, f"TOC{level}", "left")
+    _add_title_style(styles, "TitleCentered", "center")
+    _add_title_style(styles, "TitleRight", "right")
+    _add_title_style(styles, "TitleDetails", "left")
+    return ET.tostring(styles, encoding="utf-8", xml_declaration=True)
+
+
+def _new_id(relationships: ET.Element) -> str:
+    used = {
+        int(match.group(1))
+        for relation in relationships.findall("pr:Relationship", NS)
+        if (match := re.fullmatch(r"rId(\d+)", relation.get("Id", "")))
+    }
+    candidate = 1
+    while candidate in used:
+        candidate += 1
+    return f"rId{candidate}"
+
+
+def _add_relationship(
+    relationships: ET.Element, relation_type: str, target: str
+) -> str:
+    relation_id = _new_id(relationships)
+    ET.SubElement(
+        relationships,
+        qn(PR, "Relationship"),
+        {"Id": relation_id, "Type": relation_type, "Target": target},
+    )
+    return relation_id
+
+
+def _make_page_number_part(part_name: str) -> bytes:
+    root = ET.Element(qn(W, part_name))
+    paragraph = ET.SubElement(root, qn(W, "p"))
+    properties = ET.SubElement(paragraph, qn(W, "pPr"))
+    ET.SubElement(properties, qn(W, "jc"), {qn(W, "val"): "right"})
+    run = ET.SubElement(paragraph, qn(W, "r"))
+    _set_font(ET.SubElement(run, qn(W, "rPr")))
+    ET.SubElement(run, qn(W, "fldChar"), {qn(W, "fldCharType"): "begin"})
+    instruction_run = ET.SubElement(paragraph, qn(W, "r"))
+    _set_font(ET.SubElement(instruction_run, qn(W, "rPr")))
+    instruction = ET.SubElement(instruction_run, qn(W, "instrText"))
+    instruction.set(qn(XML, "space"), "preserve")
+    instruction.text = " PAGE "
+    end_run = ET.SubElement(paragraph, qn(W, "r"))
+    _set_font(ET.SubElement(end_run, qn(W, "rPr")))
+    ET.SubElement(end_run, qn(W, "fldChar"), {qn(W, "fldCharType"): "end"})
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+
+
+def _configure_document_parts(parts: dict[str, bytes]) -> None:
+    document = ET.fromstring(parts["word/document.xml"])
+    section = document.find(".//w:sectPr", NS)
+    if section is None:
+        section = ET.SubElement(document.find("w:body", NS), qn(W, "sectPr"))
+
+    page_size = section.find("w:pgSz", NS)
+    if page_size is None:
+        page_size = ET.SubElement(section, qn(W, "pgSz"))
+    page_size.attrib.update({qn(W, "w"): "11906", qn(W, "h"): "16838"})
+    margins = section.find("w:pgMar", NS)
+    if margins is None:
+        margins = ET.SubElement(section, qn(W, "pgMar"))
+    margins.attrib.update(
+        {
+            qn(W, "top"): "1134",
+            qn(W, "right"): "567",
+            qn(W, "bottom"): "1134",
+            qn(W, "left"): "1417",
+            qn(W, "header"): "567",
+            qn(W, "footer"): "567",
+            qn(W, "gutter"): "0",
+        }
+    )
+    for existing in section.findall("w:headerReference", NS):
+        section.remove(existing)
+
+    relationships = ET.fromstring(parts["word/_rels/document.xml.rels"])
+    header_target = "headerKPI.xml"
+    first_header_target = "headerKPI-first.xml"
+    header_rel = _add_relationship(
+        relationships,
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header",
+        header_target,
+    )
+    first_header_rel = _add_relationship(
+        relationships,
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header",
+        first_header_target,
+    )
+    for index, (reference_type, relation_id) in enumerate(
+        (
+        ("default", header_rel),
+        ("first", first_header_rel),
+        )
+    ):
+        header_reference = ET.Element(
+            qn(W, "headerReference"),
+            {qn(W, "type"): reference_type, qn(R, "id"): relation_id},
+        )
+        section.insert(index, header_reference)
+    if section.find("w:titlePg", NS) is None:
+        ET.SubElement(section, qn(W, "titlePg"))
+
+    content_types = ET.fromstring(parts["[Content_Types].xml"])
+    for target in (header_target, first_header_target):
+        ET.SubElement(
+            content_types,
+            qn(CT, "Override"),
+            {
+                "PartName": f"/word/{target}",
+                "ContentType": "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml",
+            },
+        )
+    parts["word/headerKPI.xml"] = _make_page_number_part("hdr")
+    parts["word/headerKPI-first.xml"] = ET.tostring(
+        ET.Element(qn(W, "hdr")), encoding="utf-8", xml_declaration=True
+    )
+    parts["word/document.xml"] = ET.tostring(
+        document, encoding="utf-8", xml_declaration=True
+    )
+    parts["word/_rels/document.xml.rels"] = _serialize_xml(relationships, PR)
+    parts["[Content_Types].xml"] = _serialize_xml(content_types, CT)
+
+    settings = ET.fromstring(parts["word/settings.xml"])
+    update_fields = settings.find("w:updateFields", NS)
+    if update_fields is None:
+        update_fields = ET.SubElement(settings, qn(W, "updateFields"))
+    update_fields.set(qn(W, "val"), "true")
+    parts["word/settings.xml"] = ET.tostring(
+        settings, encoding="utf-8", xml_declaration=True
+    )
+
+
+def create_template(force: bool = False) -> Path:
+    pandoc_version()
+    if DEFAULT_TEMPLATE.exists() and not force:
+        raise FileExistsError(
+            f"{DEFAULT_TEMPLATE} already exists; use --force to replace it."
+        )
+    required = [
+        ROOT / "00_tytul.md",
+        ROOT / "00_deklaraciya.md",
+        ROOT / "00_zavdannya.md",
+    ]
+    missing = [path for path in required if not path.is_file()]
+    if missing:
+        raise FileNotFoundError(f"Cannot create template; missing: {', '.join(map(str, missing))}")
+
+    title = required[0].read_text(encoding="utf-8")
+    title = re.sub(r"(?m)^# ТИТУЛЬНА СТОРІНКА\s*\n+", "", title, count=1)
+    front_matter = (
+        title.rstrip()
+        + "\n\n\\newpage\n\n"
+        + required[1].read_text(encoding="utf-8").strip()
+        + "\n\n\\newpage\n\n"
+        + required[2].read_text(encoding="utf-8").strip()
+        + "\n"
+    )
+
+    DEFAULT_TEMPLATE.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="kpi-docx-template-") as directory:
+        temp = Path(directory)
+        reference = temp / "reference.docx"
+        generated = temp / "front-matter.docx"
+        reference_data = subprocess.run(
+            ["pandoc", "--print-default-data-file", "reference.docx"],
+            check=True,
+            capture_output=True,
+        ).stdout
+        reference.write_bytes(reference_data)
+        _rewrite_docx(
+            reference,
+            temp / "reference-styled.docx",
+            {"word/styles.xml": _configure_styles(_read_docx_part(reference, "word/styles.xml"))},
+        )
+        styled_reference = temp / "reference-styled.docx"
+        source = temp / "front-matter.md"
+        source.write_text(front_matter, encoding="utf-8")
+        run_pandoc(
+            [
+                "--from=markdown+raw_html+fenced_divs",
+                "--to=docx",
+                f"--reference-doc={styled_reference}",
+                "--metadata=lang:uk-UA",
+                str(source),
+                "--output",
+                str(generated),
+            ]
+        )
+        _rewrite_docx(
+            generated,
+            DEFAULT_TEMPLATE,
+            {
+                "word/styles.xml": _configure_styles(
+                    _read_docx_part(generated, "word/styles.xml")
+                )
+            },
+            configure_document=True,
+        )
+    print(f"Created fixed front-matter template: {DEFAULT_TEMPLATE}")
+    return DEFAULT_TEMPLATE
+
+
+def _read_docx_part(path: Path, part_name: str) -> bytes:
+    with zipfile.ZipFile(path) as archive:
+        return archive.read(part_name)
+
+
+def _rewrite_docx(
+    source: Path,
+    destination: Path,
+    replacements: dict[str, bytes],
+    configure_document: bool = False,
+) -> None:
+    with zipfile.ZipFile(source, "r") as archive:
+        parts = {name: archive.read(name) for name in archive.namelist()}
+    parts.update(replacements)
+    if configure_document:
+        _configure_document_parts(parts)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in parts.items():
+            archive.writestr(name, data)
+
+
+def _resolve_sources(arguments: list[str]) -> list[Path]:
+    if arguments:
+        paths = [Path(argument).expanduser().resolve() for argument in arguments]
+    else:
+        paths = [ROOT / name for name in DEFAULT_BODY_NAMES]
+    absent = [path for path in paths if not path.is_file()]
+    if absent:
+        raise FileNotFoundError(f"Markdown input not found: {', '.join(map(str, absent))}")
+    skipped = [path for path in paths if path.name in STATIC_SOURCE_NAMES]
+    if skipped:
+        print(
+            "Ignoring fixed front-matter source(s): "
+            + ", ".join(path.name for path in skipped),
+            file=sys.stderr,
+        )
+    return [path for path in paths if path.name not in STATIC_SOURCE_NAMES]
+
+
+MERMAID_FENCE = re.compile(r"(?ms)^```mermaid\s*\n(.*?)^```\s*$")
+MATH_FENCE = re.compile(r"(?ms)^```math\s*\n(.*?)^```\s*$")
+IMAGE_LINK = re.compile(r"(!\[[^\]]*\]\()([^)]+)(\))")
+
+
+def _chapter_from_text(text: str, filename: str) -> str:
+    heading = re.search(
+        r"(?m)^#{1,4}\s+(?:РОЗДІЛ\s+)?(\d+)\.",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if heading:
+        return heading.group(1)
+    heading = re.search(r"(?m)^#{1,4}\s+ДОДАТОК\s+([А-ЯІЇЄҐ])", text, flags=re.IGNORECASE)
+    if heading:
+        return heading.group(1)
+    match = re.match(r"\d{2}_rozdil(\d+)", filename)
+    if match:
+        return match.group(1)
+    match = re.search(r"dodatok_([a-z])", filename, flags=re.IGNORECASE)
+    if match:
+        return match.group(1).upper()
+    return ""
+
+
+def _render_mermaid(markdown_text: str, directory: Path, source_name: str) -> tuple[str, int]:
+    mmdc = shutil.which("mmdc")
+    rendered = 0
+    matches = list(MERMAID_FENCE.finditer(markdown_text))
+    if not matches:
+        return markdown_text, rendered
+    chapter = _chapter_from_text(markdown_text, source_name)
+    counter = 0
+    existing_mermaid_captions = re.findall(
+        r"(?m)^Рис\.\s+"
+        + re.escape(chapter)
+        + r"\.(\d+)\s+[—–-]",
+        markdown_text,
+    )
+    if existing_mermaid_captions:
+        counter = max(int(value) for value in existing_mermaid_captions)
+
+    mermaid_dir = directory / "images" / "mermaid"
+    mermaid_dir.mkdir(parents=True, exist_ok=True)
+    edits: list[tuple[int, int, str]] = []
+    for index, match in enumerate(matches, start=1):
+        source = mermaid_dir / f"{source_name}_mermaid_{index:02d}.mmd"
+        image = mermaid_dir / f"{source_name}_mermaid_{index:02d}.png"
+        source.write_text(match.group(1).strip() + "\n", encoding="utf-8")
+        if mmdc:
+            command = [
+                mmdc,
+                "-i",
+                str(source),
+                "-o",
+                str(image),
+                "-b",
+                "white",
+                "--size",
+                "4800",
+                "-s",
+                "4",
+            ]
+        else:
+            command = [
+                "npx",
+                "--yes",
+                "-p",
+                "@mermaid-js/mermaid-cli",
+                "mmdc",
+                "-i",
+                str(source),
+                "-o",
+                str(image),
+                "-b",
+                "white",
+                "--size",
+                "4800",
+                "-s",
+                "4",
+            ]
+        subprocess.run(command, check=True, timeout=180)
+        if not image.is_file():
+            raise RuntimeError(f"Mermaid did not create SVG: {image}")
+        counter += 1
+        label = f"{chapter}.{counter}" if chapter else str(counter)
+        caption = f"Рис. {label} — Схема"
+        replacement = (
+            f"![{caption}]({image.resolve().as_posix()})"
+            f"\n\n"
+        )
+        edits.append((match.start(), match.end(), replacement))
+        rendered += 1
+    for start, end, replacement in reversed(edits):
+        markdown_text = markdown_text[:start] + replacement + markdown_text[end:]
+    return markdown_text, rendered
+
+
+def _prepare_markdown_sources(
+    sources: list[Path], directory: Path
+) -> list[Path]:
+    prepared: list[Path] = []
+    image_counters: dict[str, int] = {}
+    for source in sources:
+        text = source.read_text(encoding="utf-8")
+        text = re.sub(r"(?m)^-{3,}\s*$", "", text)
+        text, _ = _render_mermaid(text, directory, source.stem)
+
+        text = MATH_FENCE.sub(
+            lambda match: "$$\n" + match.group(1).strip() + "\n$$",
+            text,
+        )
+
+        chapter = _chapter_from_text(text, source.name)
+        counter = image_counters.get(chapter, 0)
+
+        def replace_figure(match: re.Match[str]) -> str:
+            nonlocal counter
+            alt_text = match.group(2)
+            alt_text = alt_text.strip()
+            normalized = re.sub(
+                r"^Рисунок\s+",
+                "Рис. ",
+                alt_text,
+                flags=re.IGNORECASE,
+            )
+            explicit = re.match(r"^Рис\.\s*(\d+(?:\.\d+)?|[А-ЯІЇЄҐ]\.\d+)\s*[—–-]\s*(.+)$", normalized)
+            if explicit:
+                normalized = f"Рис. {explicit.group(1)} — {explicit.group(2).strip()}"
+            else:
+                counter += 1
+                label = f"{chapter}.{counter}" if chapter else str(counter)
+                image_path = match.group(3)
+                filename = Path(image_path).name
+                if "listing" in filename and "signal_filtering" in filename:
+                    title = "Графік лістингу"
+                elif "listing" in filename and "output" in filename:
+                    title = "Результат виконання лістингу"
+                elif normalized.lower().startswith("схема"):
+                    title = "Схема"
+                else:
+                    title = normalized or "Назва рисунка"
+                    title = re.sub(
+                        r"^(Графік|Результат виконання)\s+",
+                        "",
+                        title,
+                        flags=re.IGNORECASE,
+                    )
+                normalized = f"Рис. {label} — {title}"
+            image_counters[chapter] = counter
+            image_path = match.group(3)
+            resolved = Path(image_path).expanduser()
+            if not resolved.is_absolute():
+                resolved = (directory / resolved).resolve()
+            image_markdown = f"![{normalized}]({resolved.as_posix()})"
+            return image_markdown
+
+        text = re.sub(r"(!\[([^\]]*)\]\()([^)]+)(\))", replace_figure, text)
+
+        destination = directory / source.name
+        destination.write_text(text, encoding="utf-8")
+        prepared.append(destination)
+
+    source_images = ROOT / "images"
+    destination_images = directory / "images"
+    if source_images.is_dir():
+        shutil.copytree(source_images, destination_images, dirs_exist_ok=True)
+    return prepared
+
+
+def _copy_relationship_parts(
+    source_parts: dict[str, bytes],
+    destination_parts: dict[str, bytes],
+    source_rels: ET.Element,
+    destination_rels: ET.Element,
+) -> dict[str, str]:
+    mappings: dict[str, str] = {}
+    content_types = ET.fromstring(destination_parts["[Content_Types].xml"])
+    source_content_types = ET.fromstring(source_parts["[Content_Types].xml"])
+    defaults = {
+        item.get("Extension", "").lower()
+        for item in content_types.findall("ct:Default", NS)
+    }
+    for relation in source_rels.findall("pr:Relationship", NS):
+        old_id = relation.get("Id", "")
+        target = relation.get("Target", "")
+        relation_type = relation.get("Type", "")
+        if relation.get("TargetMode") == "External":
+            new_id = _add_relationship(destination_rels, relation_type, target)
+            destination_rels[-1].set("TargetMode", "External")
+            mappings[old_id] = new_id
+            continue
+
+        source_path = PurePosixPath("word") / PurePosixPath(target)
+        source_name = str(source_path)
+        if source_name not in source_parts:
+            raise RuntimeError(f"Missing DOCX relationship target: {source_name}")
+        destination_name = source_name
+        existing = destination_parts.get(destination_name)
+        if existing is not None and existing != source_parts[source_name]:
+            path = PurePosixPath(destination_name)
+            suffix = path.suffix
+            stem = path.stem
+            index = 1
+            while f"{path.parent}/{stem}_merged_{index}{suffix}" in destination_parts:
+                index += 1
+            destination_name = f"{path.parent}/{stem}_merged_{index}{suffix}"
+        destination_parts[destination_name] = source_parts[source_name]
+        new_target = os.path.relpath(
+            destination_name, start="word"
+        ).replace(os.sep, "/")
+        new_id = _add_relationship(destination_rels, relation_type, new_target)
+        mappings[old_id] = new_id
+
+        extension = PurePosixPath(destination_name).suffix.lstrip(".").lower()
+        if extension and extension not in defaults:
+            source_default = next(
+                (
+                    item
+                    for item in source_content_types.findall("ct:Default", NS)
+                    if item.get("Extension", "").lower() == extension
+                ),
+                None,
+            )
+            if source_default is not None:
+                ET.SubElement(
+                    content_types,
+                    qn(CT, "Default"),
+                    {
+                        "Extension": source_default.get("Extension", extension),
+                        "ContentType": source_default.get("ContentType", "application/octet-stream"),
+                    },
+                )
+                defaults.add(extension)
+    destination_parts["[Content_Types].xml"] = _serialize_xml(content_types, CT)
+    return mappings
+
+
+def _append_docx_body(
+    destination_parts: dict[str, bytes],
+    source_path: Path,
+    insert_page_break: bool,
+) -> None:
+    with zipfile.ZipFile(source_path, "r") as archive:
+        source_parts = {name: archive.read(name) for name in archive.namelist()}
+    destination_document = ET.fromstring(destination_parts["word/document.xml"])
+    source_document = ET.fromstring(source_parts["word/document.xml"])
+    destination_body = destination_document.find("w:body", NS)
+    source_body = source_document.find("w:body", NS)
+    if destination_body is None or source_body is None:
+        raise RuntimeError("Invalid DOCX: document body is missing.")
+
+    destination_rels = ET.fromstring(
+        destination_parts["word/_rels/document.xml.rels"]
+    )
+    source_rels = ET.fromstring(source_parts["word/_rels/document.xml.rels"])
+    relation_map = _copy_relationship_parts(
+        source_parts, destination_parts, source_rels, destination_rels
+    )
+    destination_parts["word/_rels/document.xml.rels"] = _serialize_xml(
+        destination_rels, PR
+    )
+
+    if insert_page_break:
+        paragraph = ET.SubElement(destination_body, qn(W, "p"))
+        run = ET.SubElement(paragraph, qn(W, "r"))
+        ET.SubElement(run, qn(W, "br"), {qn(W, "type"): "page"})
+
+    for element in list(source_body):
+        if element.tag == qn(W, "sectPr"):
+            continue
+        for node in element.iter():
+            for attribute in (qn(R, "id"), qn(R, "embed"), qn(R, "link")):
+                old_id = node.get(attribute)
+                if old_id in relation_map:
+                    node.set(attribute, relation_map[old_id])
+        destination_body.append(element)
+
+    destination_parts["word/document.xml"] = ET.tostring(
+        destination_document, encoding="utf-8", xml_declaration=True
+    )
+
+
+def _localize_toc_heading(parts: dict[str, bytes]) -> None:
+    document = ET.fromstring(parts["word/document.xml"])
+    for paragraph in document.findall(".//w:sdtContent/w:p", NS):
+        style = paragraph.find("w:pPr/w:pStyle", NS)
+        if style is None or style.get(qn(W, "val")) != "TOCHeading":
+            continue
+        texts = paragraph.findall(".//w:t", NS)
+        if texts:
+            texts[0].text = "ЗМІСТ"
+            for text in texts[1:]:
+                text.text = ""
+    parts["word/document.xml"] = ET.tostring(
+        document, encoding="utf-8", xml_declaration=True
+    )
+
+
+def _move_toc_after_abstract(path: Path) -> None:
+    with zipfile.ZipFile(path, "r") as archive:
+        parts = {name: archive.read(name) for name in archive.namelist()}
+    document = ET.fromstring(parts["word/document.xml"])
+    body = document.find("w:body", NS)
+    if body is None:
+        raise RuntimeError("Invalid DOCX: document body is missing.")
+    toc = next(
+        (
+            element
+            for element in body.findall("w:sdt", NS)
+            if element.find(".//w:docPartGallery[@w:val='Table of Contents']", NS)
+            is not None
+        ),
+        None,
+    )
+    if toc is None:
+        raise RuntimeError("Pandoc did not generate the requested table of contents.")
+
+    heading_indexes = []
+    for index, element in enumerate(list(body)):
+        style = element.find("w:pPr/w:pStyle", NS)
+        if style is not None and style.get(qn(W, "val")) == "Heading1":
+            heading_indexes.append(index)
+    if len(heading_indexes) < 2:
+        return
+
+    body.remove(toc)
+    target_index = heading_indexes[1] - 1
+    toc_heading = next(
+        (
+            paragraph
+            for paragraph in toc.findall(".//w:sdtContent/w:p", NS)
+            if (
+                (style := paragraph.find("w:pPr/w:pStyle", NS)) is not None
+                and style.get(qn(W, "val")) == "TOCHeading"
+            )
+        ),
+        None,
+    )
+    if toc_heading is not None:
+        properties = toc_heading.find("w:pPr", NS)
+        if properties is None:
+            properties = ET.SubElement(toc_heading, qn(W, "pPr"))
+        ET.SubElement(properties, qn(W, "pageBreakBefore"))
+    body.insert(target_index, toc)
+    parts["word/document.xml"] = ET.tostring(
+        document, encoding="utf-8", xml_declaration=True
+    )
+    updated = path.with_name(f".{path.stem}.updated{path.suffix}")
+    try:
+        _rewrite_docx(path, updated, {"word/document.xml": parts["word/document.xml"]})
+        updated.replace(path)
+    finally:
+        updated.unlink(missing_ok=True)
+
+
+def build_document(
+    sources: list[Path],
+    output: Path,
+    template: Path,
+    include_toc: bool = True,
+) -> None:
+    pandoc_version()
+    if not template.is_file():
+        raise FileNotFoundError(
+            f"Template not found: {template}. Run build_docx.py --init-template first."
+        )
+    if not sources:
+        raise ValueError("No Markdown files to convert.")
+    if output.resolve() == template.resolve():
+        raise ValueError("Output path must not overwrite the fixed template.")
+    output.parent.mkdir(parents=True, exist_ok=True)
+
+    with tempfile.TemporaryDirectory(prefix="kpi-markdown-docx-") as directory:
+        temp = Path(directory)
+        body_path = temp / "body.docx"
+        prepared_sources = _prepare_markdown_sources(sources, temp)
+        command = [
+            "--from=markdown+raw_html+fenced_divs",
+            "--to=docx",
+            f"--reference-doc={template}",
+            "--metadata=lang:uk-UA",
+        ]
+        if include_toc:
+            command.extend(["--toc", "--toc-depth=3"])
+        command.extend(str(path) for path in prepared_sources)
+        command.extend(["--output", str(body_path)])
+        run_pandoc(command)
+
+        with zipfile.ZipFile(template, "r") as archive:
+            parts = {name: archive.read(name) for name in archive.namelist()}
+        if include_toc and sources[0].name == "00_referat.md" and len(sources) > 1:
+            _move_toc_after_abstract(body_path)
+        format_docx_layout(body_path)
+        _append_docx_body(
+            parts,
+            body_path,
+            insert_page_break=include_toc,
+        )
+        if include_toc:
+            _localize_toc_heading(parts)
+
+        temporary_output = output.with_name(f".{output.name}.tmp")
+        try:
+            with zipfile.ZipFile(temporary_output, "w", zipfile.ZIP_DEFLATED) as archive:
+                for name, data in parts.items():
+                    archive.writestr(name, data)
+            temporary_output.replace(output)
+        finally:
+            temporary_output.unlink(missing_ok=True)
+    print(f"Created {output}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Convert Markdown to DOCX with fixed KPI/DSTU front matter."
+    )
+    parser.add_argument("files", nargs="*", help="Markdown files, in document order")
+    parser.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        default=ROOT / "magisterska_dysertatsiia.docx",
+        help="output DOCX path",
+    )
+    parser.add_argument(
+        "--template",
+        type=Path,
+        default=DEFAULT_TEMPLATE,
+        help="fixed front-matter DOCX template",
+    )
+    parser.add_argument(
+        "--init-template",
+        action="store_true",
+        help="create the fixed front-matter template from the current title, declaration, and task",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="replace the template when used with --init-template",
+    )
+    parser.add_argument(
+        "--no-toc",
+        action="store_true",
+        help="do not insert an automatically updating table of contents",
+    )
+    parser.add_argument(
+        "--pdf",
+        action="store_true",
+        help="also export a PDF with the same base name (requires LibreOffice)",
+    )
+    args = parser.parse_args()
+
+    try:
+        if args.init_template:
+            if args.files:
+                parser.error("--init-template cannot be used with Markdown input files.")
+            create_template(force=args.force)
+            return 0
+        sources = _resolve_sources(args.files)
+        build_document(
+            sources=sources,
+            output=args.output.expanduser().resolve(),
+            template=args.template.expanduser().resolve(),
+            include_toc=not args.no_toc,
+        )
+        if args.pdf:
+            output = args.output.expanduser().resolve()
+            pdf = output.with_suffix(".pdf")
+            export_pdf(output, pdf)
+            print(f"Created {pdf}")
+    except (
+        FileNotFoundError,
+        FileExistsError,
+        RuntimeError,
+        ValueError,
+        subprocess.CalledProcessError,
+        subprocess.TimeoutExpired,
+    ) as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
