@@ -484,7 +484,7 @@
           content = cached.content;
         } else {
           try {
-            const response = await fetch(`./${file}`, { cache: "no-cache" });
+            const response = await fetch(`https://raw.githubusercontent.com/Bogd-an/sdr/refs/heads/main/maga/${file}`, { cache: "no-cache" });
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             content = await response.text();
             localStorage.setItem(contentPrefix + file, JSON.stringify({
