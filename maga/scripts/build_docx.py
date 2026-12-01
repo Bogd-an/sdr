@@ -41,6 +41,7 @@ DEFAULT_BODY_NAMES = [
     "11_dodatok_c_tablytsi.md",
     "12_dodatok_d_vygotovlennya_filtriv.md",
     "13_dodatok_e_software_ui.md",
+    "14_dodatok_e_antenny.md",
 ]
 
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -575,7 +576,50 @@ def _render_mermaid(markdown_text: str, directory: Path, source_name: str) -> tu
             raise RuntimeError(f"Mermaid did not create SVG: {image}")
         counter += 1
         label = f"{chapter}.{counter}" if chapter else str(counter)
-        caption = f"Рис. {label} — Схема"
+        preceding = markdown_text[max(0, match.start() - 800):match.start()]
+        heading_matches = re.findall(r"(?m)^#{1,4}\s+(.+)$", preceding)
+        heading = heading_matches[-1].strip() if heading_matches else ""
+        heading_lower = heading.lower()
+        mermaid_captions = {
+            ("03_rozdil2", 1): "Структурна схема тестового комплексу і антенних елементів",
+            ("04_rozdil3", 1): "Ланцюг приймання від RF-антени до обробки IQ-потоку",
+            ("04_rozdil3", 2): "Тракт передавання контрольного пакета і телеметрії",
+            ("04_rozdil3", 3): "Алгоритм формування цифрової моделі фільтрації",
+            ("04_rozdil3", 4): "Схема колінеарної антенної конструкції",
+            ("05_rozdil4", 1): "Структурна схема тестового стенду і радіотракту",
+            ("05_rozdil4", 2): "Модульна архітектура програмної обробки тестової серії",
+            ("05_rozdil4", 3): "Алгоритм пошуку преамбули та декодування пакета",
+            ("05_rozdil4", 4): "Схема перевірки частотних діапазонів",
+            ("13_dodatok_e_software_ui", 1): "Алгоритм роботи кастомної клавіатури",
+            ("13_dodatok_e_software_ui", 2): "Модульна архітектура програмного забезпечення",
+            ("13_dodatok_e_software_ui", 3): "Сценарії використання оператором",
+            ("13_dodatok_e_software_ui", 4): "Алгоритм запуску і зупинки програми",
+            ("13_dodatok_e_software_ui", 5): "Стани приймального програмного комплексу",
+            ("13_dodatok_e_software_ui", 6): "Алгоритм спектральної обробки",
+            ("13_dodatok_e_software_ui", 7): "Алгоритм двоканального фазового пеленгування",
+        }
+        description = mermaid_captions.get((source_name, index))
+        if description:
+            pass
+        elif "пеленг" in heading_lower:
+            description = "Алгоритм двоканального фазового пеленгування"
+        elif "фільтр" in heading_lower or "смугов" in heading_lower:
+            description = "Процес цифрової смугової фільтрації"
+        elif "антен" in heading_lower:
+            description = "Порівняльна схема антенних конструкцій"
+        elif "частот" in heading_lower:
+            description = "Схема перевірки частотних діапазонів"
+        elif "програм" in heading_lower or "архітектур" in heading_lower:
+            description = "Схема модульної архітектури програмного забезпечення"
+        elif "пакет" in heading_lower or "обробк" in heading_lower:
+            description = "Схема обробки прийнятого радіопакета"
+        elif "прототип" in heading_lower or "тестов" in heading_lower:
+            description = "Схема тестового комплексу і потоків даних"
+        elif heading:
+            description = f"Схема до підрозділу «{heading}»"
+        else:
+            description = "Схема радіотехнічного процесу"
+        caption = f"Рис. {label} — {description}"
         replacement = (
             f"![{caption}]({image.resolve().as_posix()})"
             f"\n\n"

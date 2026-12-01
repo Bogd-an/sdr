@@ -29,7 +29,13 @@ RESULT_MARKER = re.compile(
     r"<!-- md-listing-results:end -->(?:\r?\n)?",
     re.DOTALL,
 )
-ALLOWED_IMPORTS = {"json", "matplotlib.pyplot", "numpy"}
+ALLOWED_IMPORTS = {
+    "json",
+    "matplotlib.pyplot",
+    "numpy",
+    "momwire",
+    "momwire.deck",
+}
 BLOCKED_CALLS = {
     "__import__",
     "breakpoint",

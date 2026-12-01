@@ -36,8 +36,6 @@
 
 4. НАЛАШТУВАННЯ ДЛЯ GNU RADIO (PYTHON)
 - Блок джерела: iio.fmcomms2_source_fc32 (у GRC: FMComms2/3/4 Source)
-  (Примітка: стандартний блок PlutoSDR Source підтримує лише 1 канал RX1,
-  для роботи з RX1 + RX2 обов'язково використовувати FMComms2/3/4).
 - URI підключення по патчкорду: "ip:192.168.3.3"
 - Маска каналів для 2RX: [True, True, True, True] -> [RX1_I, RX1_Q, RX2_I, RX2_Q]
 - Вихідні порти блоку:

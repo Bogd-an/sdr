@@ -52,7 +52,7 @@
 
 26. Кравченко М. О., Бояринова К. О., Копішинська К. О., Погребняк А. Ю., Ситник Н. І., Юдіна Н. В. Розробка стартап-проєктів: рекомендації до виконання розділу магістерських дисертацій: навчальний посібник. — Київ: КПІ ім. Ігоря Сікорського, 2025. — 36 с.
 
-27. Analog Devices. ADALM-PLUTO SDR Active Learning Module [Електронний ресурс]. — Режим доступу: https://wiki.analog.com/university/tools/pluto
+27. Balanis C. A. Antenna Theory: Analysis and Design. — 4th ed. — Wiley, 2016.
 
 28. Analog Devices. AD9361/AD9363/AD9364 RF Agile Transceiver Linux Device Driver [Електронний ресурс]. — Режим доступу: https://developer.analog.com/docs/linux/drivers/iio-transceiver/ad9361.html
 
@@ -68,12 +68,12 @@
 
 34. Richards M. A., Scheer J. A., Holm W. A. Principles of Modern Radar: Basic Principles. — Raleigh: SciTech Publishing, 2010.
 
-35. GNU Radio Project. GNU Radio Documentation [Електронний ресурс]. — Режим доступу: https://www.gnuradio.org/doc/
+35. NumPy Developers. NumPy FFT documentation [Електронний ресурс]. — Режим доступу: https://numpy.org/doc/stable/reference/routines.fft.html
 
-36. NumPy Developers. NumPy FFT documentation [Електронний ресурс]. — Режим доступу: https://numpy.org/doc/stable/reference/routines.fft.html
+36. SciPy Developers. SciPy Signal Processing documentation [Електронний ресурс]. — Режим доступу: https://docs.scipy.org/doc/scipy/reference/signal.html
 
-37. SciPy Developers. SciPy Signal Processing documentation [Електронний ресурс]. — Режим доступу: https://docs.scipy.org/doc/scipy/reference/signal.html
+37. Raspberry Pi. Raspberry Pi CM5 Documentation [Електронний ресурс]. — Режим доступу: https://www.raspberrypi.com/documentation/computers/compute-module.html
 
-38. Raspberry Pi. Raspberry Pi CM5 Documentation [Електронний ресурс]. — Режим доступу: https://www.raspberrypi.com/documentation/computers/compute-module.html
+38. Analog Devices. Linux IIO: Industrial I/O Subsystem documentation [Електронний ресурс]. — Режим доступу: https://wiki.analog.com/software/linux/docs/iio/iio
 
-39. Analog Devices. Linux IIO: Industrial I/O Subsystem documentation [Електронний ресурс]. — Режим доступу: https://wiki.analog.com/software/linux/docs/iio/iio
+39. MomWire developers. MomWire: Pure-Python method-of-moments antenna simulator [Електронний ресурс]. — GitHub. — Режим доступу: https://github.com/stevenmburns/momwire

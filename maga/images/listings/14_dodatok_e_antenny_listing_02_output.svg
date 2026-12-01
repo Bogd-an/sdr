@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="486" viewBox="0 0 1200 486"><rect width="100%" height="100%" fill="#ffffff"/><text x="24" y="26" font-family="sans-serif" font-size="16" font-weight="bold">Execution output</text><g font-family="monospace" font-size="14" fill="#222222"><text x="24" y="42">Length, cm; Re(Z), Ohm; Im(Z), Ohm</text>
+<text x="24" y="66">30.0; 54.81; -66.88</text>
+<text x="24" y="90">30.5; 57.62; -54.77</text>
+<text x="24" y="114">31.0; 60.55; -42.62</text>
+<text x="24" y="138">31.5; 63.62; -30.43</text>
+<text x="24" y="162">32.0; 66.84; -18.19</text>
+<text x="24" y="186">32.5; 70.22; -5.89</text>
+<text x="24" y="210">33.0; 73.76; 6.49</text>
+<text x="24" y="234">33.5; 77.47; 18.94</text>
+<text x="24" y="258">34.0; 81.37; 31.49</text>
+<text x="24" y="282">34.5; 85.46; 44.13</text>
+<text x="24" y="306">35.0; 89.76; 56.88</text>
+<text x="24" y="330">35.5; 94.28; 69.75</text>
+<text x="24" y="354">36.0; 99.03; 82.74</text>
+<text x="24" y="378">36.5; 104.03; 95.87</text>
+<text x="24" y="402">37.0; 109.29; 109.14</text>
+<text x="24" y="426">37.5; 114.84; 122.57</text>
+<text x="24" y="450">38.0; 120.69; 136.16</text></g></svg>

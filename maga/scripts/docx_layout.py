@@ -566,7 +566,10 @@ def _format_formulas(document: ET.Element, available_width: int) -> None:
         style_name = style.get(f"{{{W}}}val", "") if style is not None else ""
         text = "".join(node.text or "" for node in paragraph.findall(".//w:t", NS)).strip()
         if style_name in {"Heading1", "Heading2", "Heading3"}:
-            chapter_match = re.search(r"(?i)(?:РОЗДІЛ\s+)?(\d+)|ДОДАТОК\s+([А-ЯІЇЄҐ])", text)
+            chapter_match = re.search(
+                r"(?i)^(?:РОЗДІЛ\s+)?([0-9]+)\.|^ДОДАТОК\s+([А-ЯІЇЄҐ])",
+                text,
+            )
             if chapter_match:
                 chapter = chapter_match.group(1) or chapter_match.group(2)
         if paragraph.find(".//m:oMath", NS) is None:
