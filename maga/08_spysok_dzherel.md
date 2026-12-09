@@ -77,3 +77,25 @@
 38. Analog Devices. Linux IIO: Industrial I/O Subsystem documentation [Електронний ресурс]. — Режим доступу: https://wiki.analog.com/software/linux/docs/iio/iio
 
 39. MomWire developers. MomWire: Pure-Python method-of-moments antenna simulator [Електронний ресурс]. — GitHub. — Режим доступу: https://github.com/stevenmburns/momwire
+
+40. Mitola J. The software radio architecture // IEEE Communications Magazine. — 1995. — Vol. 33, No. 5. — P. 26–38. — DOI: 10.1109/35.393001.
+
+41. Stewart R. W., Barlee K. W., Atkinson D. S. W., Crockett L. H. Software Defined Radio using MATLAB & Simulink and the RTL-SDR. — Glasgow: Strathclyde Academic Media, 2015. — 672 p.
+
+42. Wyglinski A. M., Getz R., Collins T., Pu D. Software-Defined Radio for Engineers. — Boston: Artech House, 2018. — 368 p.
+
+43. Urkowitz H. Energy detection of unknown deterministic signals // Proceedings of the IEEE. — 1967. — Vol. 55, No. 4. — P. 523–531. — DOI: 10.1109/PROC.1967.5573.
+
+44. Kay S. M. Fundamentals of Statistical Signal Processing. Volume II: Detection Theory. — Upper Saddle River: Prentice Hall, 1998. — 672 p.
+
+45. Schmidt R. O. Multiple emitter location and signal parameter estimation // IEEE Transactions on Antennas and Propagation. — 1986. — Vol. 34, No. 3. — P. 276–280. — DOI: 10.1109/TAP.1986.1143830.
+
+46. Національна таблиця розподілу смуг радіочастот України : затв. постановою Кабінету Міністрів України від 15 груд. 2005 р. № 1208 в редакції постанови КМУ від 19 груд. 2023 р. № 1340 [Електронний ресурс]. — Режим доступу: https://zakon.rada.gov.ua/laws/show/1208-2005-п (дата звернення: 09.12.2026).
+
+47. ДСанПіН 3.3.6.096-2002. Державні санітарні норми і правила при роботі з джерелами електромагнітних полів. — Київ: МОЗ України, 2003.
+
+48. ДСТУ EN 62368-1:2017. Аудіо-, відео- та інформаційно-комунікаційне обладнання. Частина 1. Вимоги щодо безпеки. — Київ: ДП «УкрНДНЦ», 2018.
+
+49. НПАОП 40.1-1.21-98. Правила експлуатації електроустановок споживачів. — Київ, 1998.
+
+50. PyQtGraph Developers. PyQtGraph scientific graphics and GUI library for Python [Електронний ресурс]. — Режим доступу: https://pyqtgraph.readthedocs.io/ (дата звернення: 09.12.2026).

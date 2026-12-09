@@ -523,14 +523,6 @@ def _render_mermaid(markdown_text: str, directory: Path, source_name: str) -> tu
         return markdown_text, rendered
     chapter = _chapter_from_text(markdown_text, source_name)
     counter = 0
-    existing_mermaid_captions = re.findall(
-        r"(?m)^Рис\.\s+"
-        + re.escape(chapter)
-        + r"\.(\d+)\s+[—–-]",
-        markdown_text,
-    )
-    if existing_mermaid_captions:
-        counter = max(int(value) for value in existing_mermaid_captions)
 
     mermaid_dir = directory / "images" / "mermaid"
     mermaid_dir.mkdir(parents=True, exist_ok=True)
@@ -575,14 +567,19 @@ def _render_mermaid(markdown_text: str, directory: Path, source_name: str) -> tu
         if not image.is_file():
             raise RuntimeError(f"Mermaid did not create SVG: {image}")
         counter += 1
-        label = f"{chapter}.{counter}" if chapter else str(counter)
+        mermaid_number_overrides = {
+            ("04_rozdil3", 1): 4,
+        }
+        override = mermaid_number_overrides.get((source_name, index))
+        label_number = override if override is not None else counter
+        label = f"{chapter}.{label_number}" if chapter else str(label_number)
         preceding = markdown_text[max(0, match.start() - 800):match.start()]
         heading_matches = re.findall(r"(?m)^#{1,4}\s+(.+)$", preceding)
         heading = heading_matches[-1].strip() if heading_matches else ""
         heading_lower = heading.lower()
         mermaid_captions = {
             ("03_rozdil2", 1): "Структурна схема тестового комплексу і антенних елементів",
-            ("04_rozdil3", 1): "Ланцюг приймання від RF-антени до обробки IQ-потоку",
+            ("04_rozdil3", 1): "Схема колінеарної антенної конструкції",
             ("04_rozdil3", 2): "Тракт передавання контрольного пакета і телеметрії",
             ("04_rozdil3", 3): "Алгоритм формування цифрової моделі фільтрації",
             ("04_rozdil3", 4): "Схема колінеарної антенної конструкції",
@@ -700,6 +697,10 @@ def _prepare_markdown_sources(
     destination_images = directory / "images"
     if source_images.is_dir():
         shutil.copytree(source_images, destination_images, dirs_exist_ok=True)
+    source_mermaid = ROOT / "mermaid"
+    destination_mermaid = directory / "mermaid"
+    if source_mermaid.is_dir():
+        shutil.copytree(source_mermaid, destination_mermaid, dirs_exist_ok=True)
     return prepared
 
 

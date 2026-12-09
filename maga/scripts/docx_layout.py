@@ -257,6 +257,22 @@ def _column_widths(table: ET.Element, table_width: int) -> list[int]:
     if column_count == 0:
         return []
 
+    first_row_text = " ".join(
+        " ".join(node.text or "" for node in cell.findall(".//w:t", NS)).strip()
+        for cell in rows[0].findall("w:tc", NS)
+    )
+    if (
+        column_count == 16
+        and "Січ" in first_row_text
+        and "Лют" in first_row_text
+        and "Етап" in first_row_text
+    ):
+        fixed_widths = [260, 1250, 1450, 1500]
+        month_width = (table_width - sum(fixed_widths)) // 12
+        widths = fixed_widths + [month_width] * 12
+        widths[-1] += table_width - sum(widths)
+        return widths
+
     lengths: list[list[int]] = [[] for _ in range(column_count)]
     for row in rows:
         cursor = 0
@@ -352,6 +368,8 @@ def _format_paragraph(
         _ordered_element(properties, "w:keepNext", PPR_ORDER)
     if suppress_hyphenation:
         _ordered_element(properties, "w:suppressAutoHyphens", PPR_ORDER)
+        word_wrap = _ordered_element(properties, "w:wordWrap", PPR_ORDER)
+        _set_attr(word_wrap, "val", "1")
 
 
 def _format_run(run: ET.Element, font_size: int, bold: bool = False) -> None:
@@ -379,7 +397,60 @@ def _format_table(table: ET.Element, available_width: int) -> None:
         return
     rows = table.findall("w:tr", NS)
     column_count = len(column_widths)
-    font_size = 20 if column_count >= 7 else 22 if column_count >= 5 else 24
+    font_size = 18 if column_count >= 7 else 20 if column_count >= 5 else 22
+    first_row_text = " ".join(
+        " ".join(node.text or "" for node in cell.findall(".//w:t", NS)).strip()
+        for cell in rows[0].findall("w:tc", NS)
+    )
+    is_gantt = (
+        "Січ" in first_row_text
+        and "Лют" in first_row_text
+        and "Етап" in first_row_text
+    )
+    is_matrix = column_count == 5 and (
+        "Фактори" in first_row_text
+        or "Профіль" in first_row_text
+        or "Сильні" in first_row_text
+        or "Ціннісна" in first_row_text
+    )
+
+    if is_gantt:
+        for row in rows[1:]:
+            cells = row.findall("w:tc", NS)
+            for cell in cells:
+                cell_text_nodes = cell.findall(".//w:t", NS)
+                cell_text = " ".join(node.text or "" for node in cell_text_nodes).strip()
+                if cell_text == "—":
+                    for node in cell_text_nodes:
+                        node.text = ""
+            index = 4
+            while index < len(cells):
+                cell_text = " ".join(
+                    node.text or "" for node in cells[index].findall(".//w:t", NS)
+                ).strip()
+                if not cell_text:
+                    index += 1
+                    continue
+                if "◆" in cell_text:
+                    index += 1
+                    continue
+                end = index + 1
+                while end < len(cells):
+                    next_text = " ".join(
+                        node.text or ""
+                        for node in cells[end].findall(".//w:t", NS)
+                    ).strip()
+                    if not next_text or "◆" in next_text:
+                        break
+                    end += 1
+                if end - index > 1:
+                    cell_properties = _element(cells[index], "w:tcPr", 0)
+                    span = _element(cell_properties, "w:gridSpan", 0)
+                    span.set(f"{{{W}}}val", str(end - index))
+                    for extra in cells[index + 1 : end]:
+                        row.remove(extra)
+                    cells = row.findall("w:tc", NS)
+                index += 1
 
     properties = _element(table, "w:tblPr", 0)
     width = _ordered_element(properties, "w:tblW", TBLPR_ORDER)
@@ -445,6 +516,48 @@ def _format_table(table: ET.Element, available_width: int) -> None:
         cursor = 0
         for cell in row.findall("w:tc", NS):
             cell_properties = _element(cell, "w:tcPr", 0)
+            column_index = cursor
+            shading = _ordered_element(cell_properties, "w:shd", TCPR_ORDER)
+            cell_text = " ".join(
+                node.text or "" for node in cell.findall(".//w:t", NS)
+            ).strip()
+            gantt_palette = (
+                "73BFD9",
+                "76C7A0",
+                "F4C95D",
+                "A992C7",
+                "5F96D0",
+                "E39A62",
+            )
+            if row_index == 0:
+                fill = "FFFFFF"
+            elif is_gantt:
+                if column_index < 4:
+                    fill = "FFFFFF"
+                elif cell_text:
+                    fill = gantt_palette[(row_index - 1) % len(gantt_palette)]
+                else:
+                    fill = "FFFFFF"
+            elif is_matrix:
+                if column_index == 0:
+                    fill = "F2F2F2"
+                elif column_index in (1, 2):
+                    fill = "E2F0D9" if row_index % 2 == 1 else "F4F8F1"
+                elif column_index in (3, 4):
+                    fill = "F4CCCC" if "Фактори" in first_row_text else "F2F2F2"
+                else:
+                    fill = "FFFFFF"
+            else:
+                if column_index == 0 and row_index > 0:
+                    fill = "FFFFFF"
+                else:
+                    fill = "FFFFFF"
+            shading.attrib.update(
+                {
+                    f"{{{W}}}val": "clear",
+                    f"{{{W}}}fill": fill,
+                }
+            )
             span = cell_properties.find("w:gridSpan", NS)
             span_count = int(span.get(f"{{{W}}}val", "1")) if span is not None else 1
             cell_width = sum(column_widths[cursor : cursor + span_count])
@@ -459,6 +572,8 @@ def _format_table(table: ET.Element, available_width: int) -> None:
                 paragraph_alignment = (
                     "center"
                     if row_index == 0
+                    else "center"
+                    if is_gantt and column_index >= 4
                     else "right"
                     if span_count == 1 and cursor - span_count in numeric_columns
                     else "left"
@@ -469,7 +584,30 @@ def _format_table(table: ET.Element, available_width: int) -> None:
                     suppress_hyphenation=row_index > 0,
                 )
                 for run in paragraph.findall(".//w:r", NS):
-                    _format_run(run, font_size, bold=row_index == 0)
+                    make_bold = (
+                        row_index == 0
+                        or (row_index > 0 and column_index == 0)
+                        or (is_gantt and column_index >= 4 and bool(cell_text))
+                    )
+                    if is_gantt:
+                        if row_index == 0:
+                            run_font_size = 10 if column_index >= 4 else 12
+                        elif column_index >= 4:
+                            run_font_size = 11
+                        elif column_index == 0:
+                            run_font_size = 12
+                        elif column_index == 3:
+                            run_font_size = 11
+                        else:
+                            run_font_size = 12
+                    else:
+                        run_font_size = font_size
+                    _format_run(run, run_font_size, bold=make_bold)
+                    if row_index == 0:
+                        run_properties = run.find("w:rPr", NS)
+                        if run_properties is not None:
+                            color = _ordered_element(run_properties, "w:color", RPR_ORDER)
+                            _set_attr(color, "val", "000000")
 
 
 def _format_code_and_lists(document: ET.Element) -> None:
@@ -522,8 +660,8 @@ def _format_code_and_lists(document: ET.Element) -> None:
         indent.attrib.update(
             {
                 f"{{{W}}}left": str(left),
-                f"{{{W}}}hanging": str(min(709, left)),
-                f"{{{W}}}firstLine": "0",
+                f"{{{W}}}hanging": "709",
+                f"{{{W}}}firstLine": "-709",
                 f"{{{W}}}right": "0",
             }
         )
@@ -543,8 +681,8 @@ def _format_code_and_lists(document: ET.Element) -> None:
         indent.attrib.update(
             {
                 f"{{{W}}}left": str(left),
-                f"{{{W}}}hanging": str(min(709, left)),
-                f"{{{W}}}firstLine": "0",
+                f"{{{W}}}hanging": "709",
+                f"{{{W}}}firstLine": "-709",
                 f"{{{W}}}right": "0",
             }
         )
@@ -556,6 +694,34 @@ def _format_code_and_lists(document: ET.Element) -> None:
         paragraph.insert(1, marker_run)
         previous_was_list = True
         previous_num_id = num_id
+
+
+def _format_math_runs(document: ET.Element) -> None:
+    for math_run in document.findall(".//m:r", {"m": M}):
+        math_properties = math_run.find("m:rPr", {"m": M})
+        if math_properties is None:
+            math_properties = ET.Element(f"{{{M}}}rPr")
+            math_run.insert(0, math_properties)
+        word_properties = math_properties.find("w:rPr", NS)
+        if word_properties is None:
+            word_properties = ET.Element(f"{{{W}}}rPr")
+            math_properties.append(word_properties)
+        fonts = word_properties.find("w:rFonts", NS)
+        if fonts is None:
+            fonts = ET.Element(f"{{{W}}}rFonts")
+            word_properties.append(fonts)
+        fonts.attrib.update({
+            f"{{{W}}}ascii": "Times New Roman",
+            f"{{{W}}}hAnsi": "Times New Roman",
+            f"{{{W}}}eastAsia": "Times New Roman",
+            f"{{{W}}}cs": "Times New Roman",
+        })
+        for tag in ("sz", "szCs"):
+            size = word_properties.find(f"w:{tag}", NS)
+            if size is None:
+                size = ET.Element(f"{{{W}}}{tag}")
+                word_properties.append(size)
+            size.set(f"{{{W}}}val", "36")
 
 
 def _format_formulas(document: ET.Element, available_width: int) -> None:
@@ -572,7 +738,7 @@ def _format_formulas(document: ET.Element, available_width: int) -> None:
             )
             if chapter_match:
                 chapter = chapter_match.group(1) or chapter_match.group(2)
-        if paragraph.find(".//m:oMath", NS) is None:
+        if paragraph.find(".//m:oMathPara", {"m": M}) is None:
             continue
         counters[chapter] = counters.get(chapter, 0) + 1
         formula_number = f"{chapter}.{counters[chapter]}" if chapter else str(counters[chapter])
@@ -595,6 +761,26 @@ def _format_formulas(document: ET.Element, available_width: int) -> None:
         for child in list(paragraph):
             if child.tag != f"{{{W}}}pPr":
                 formula_paragraph.append(child)
+        for run in formula_paragraph.findall(".//w:r", NS):
+            _format_run(run, 36)
+        for math_run in formula_paragraph.findall(".//m:r", {"m": M}):
+            math_properties = math_run.find("m:rPr", {"m": M})
+            if math_properties is None:
+                math_properties = ET.Element(f"{{{M}}}rPr")
+                math_run.insert(0, math_properties)
+            for tag in ("sz", "szCs"):
+                size = math_properties.find(f"w:{tag}", NS)
+                if size is None:
+                    size = ET.Element(f"{{{W}}}{tag}")
+                    math_properties.append(size)
+                size.set(f"{{{W}}}val", "36")
+        spacing = _ordered_element(formula_properties, "w:spacing", PPR_ORDER)
+        spacing.attrib.update({
+            f"{{{W}}}before": "120",
+            f"{{{W}}}after": "120",
+            f"{{{W}}}line": "360",
+            f"{{{W}}}lineRule": "auto",
+        })
 
         table = ET.Element(f"{{{W}}}tbl")
         properties = ET.SubElement(table, f"{{{W}}}tblPr")
@@ -633,7 +819,7 @@ def _format_formulas(document: ET.Element, available_width: int) -> None:
         })
         number_run = ET.SubElement(number_p, f"{{{W}}}r")
         number_run_pr = ET.SubElement(number_run, f"{{{W}}}rPr")
-        _format_run(number_run, 24)
+        _format_run(number_run, 28)
         number_text = ET.SubElement(number_run, f"{{{W}}}t")
         number_text.text = f"({formula_number})"
 
@@ -661,6 +847,16 @@ def _format_figures(
         if style_name == "ImageCaption":
             for run in paragraph.findall(".//w:r", NS):
                 _format_run(run, 24)
+            properties = paragraph.find("w:pPr", NS)
+            if properties is not None:
+                spacing = properties.find("w:spacing", NS)
+                if spacing is not None:
+                    spacing.attrib.update({
+                        f"{{{W}}}before": "60",
+                        f"{{{W}}}after": "180",
+                        f"{{{W}}}line": "240",
+                        f"{{{W}}}lineRule": "auto",
+                    })
         for drawing in drawings:
             frame = drawing.find(".//wp:inline", NS)
             if frame is None:
@@ -688,6 +884,9 @@ def _format_table_captions(document: ET.Element) -> None:
     caption_pattern = re.compile(
         r"^Таблиця\s+(?:\d+(?:\.\d+)?|[А-ЯІЇЄҐ]\.\d+)\s+[–—-]\s*\S"
     )
+    continuation_pattern = re.compile(
+        r"^Продовження\s+таблиці\s+(?:\d+(?:\.\d+)?|[А-ЯІЇЄҐ]\.\d+)$"
+    )
     body = document.find("w:body", NS)
     if body is None:
         return
@@ -695,7 +894,7 @@ def _format_table_captions(document: ET.Element) -> None:
         text = "".join(
             node.text or "" for node in paragraph.findall(".//w:t", NS)
         ).strip()
-        if not caption_pattern.match(text):
+        if not (caption_pattern.match(text) or continuation_pattern.match(text)):
             continue
         _format_paragraph(paragraph, "right", keep_next=True)
         properties = paragraph.find("w:pPr", NS)
@@ -709,6 +908,8 @@ def _format_table_captions(document: ET.Element) -> None:
             _format_run(run, 24, bold=True)
 
 
+
+
 def format_docx_layout(path: Path) -> None:
     document_part = "word/document.xml"
     with zipfile.ZipFile(path, "r") as source:
@@ -717,10 +918,45 @@ def format_docx_layout(path: Path) -> None:
         document = ET.fromstring(content)
         available_width, available_height = _page_content_area(document)
         for table in document.findall(".//w:tbl", NS):
+            first_row_text = " ".join(
+                " ".join(
+                    node.text or ""
+                    for node in cell.findall(".//w:t", NS)
+                ).strip()
+                for cell in table.findall("w:tr", NS)[0].findall("w:tc", NS)
+            )
+            is_gantt_table = (
+                "Січ" in first_row_text
+                and "Лют" in first_row_text
+                and "Етап" in first_row_text
+            )
             _format_table(table, available_width)
+        body = document.find("w:body", NS)
+        if body is not None:
+            children = list(body)
+            for index, element in enumerate(children):
+                if element.tag != f"{{{W}}}tbl":
+                    continue
+                next_index = index + 1
+                while next_index < len(children) and children[next_index].tag == f"{{{W}}}tbl":
+                    next_index += 1
+                if next_index >= len(children):
+                    continue
+                following = children[next_index]
+                if following.tag != f"{{{W}}}p":
+                    continue
+                properties = _element(following, "w:pPr", 0)
+                spacing = _ordered_element(properties, "w:spacing", PPR_ORDER)
+                spacing.attrib.update({
+                    f"{{{W}}}before": "120",
+                    f"{{{W}}}after": "120",
+                    f"{{{W}}}line": "360",
+                    f"{{{W}}}lineRule": "auto",
+                })
         _format_table_captions(document)
         _format_figures(document, available_width, available_height)
         _format_code_and_lists(document)
+        _format_math_runs(document)
         _format_formulas(document, available_width)
         updated_document = ET.tostring(
             document, encoding="utf-8", xml_declaration=True
