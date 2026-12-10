@@ -3,7 +3,6 @@ __pycache__/
 *.py[cod]
 .DS_Store
 .env
-/data/range_calibration.json
-/data/.range_calibration.json.*.tmp
+data/
 **/target/
 dist/
