@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a standalone DOCX (and optionally PDF) for the startup chapter."""
+"""Build a standalone DOCX and PDF for the startup chapter."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from docx_layout import export_pdf, format_docx_layout
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "06_rozdil5_startup.md"
 REFERENCE_DOC = ROOT / "templates" / "kpi_dstu_magister.docx"
-DEFAULT_OUTPUT = ROOT / "МД_стартап_Погорєлов.docx"
+DEFAULT_OUTPUT = ROOT / "out" / "МД_стартап_Погорєлов.docx"
 WORD_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 NS = {"w": WORD_NS}
 
@@ -99,9 +99,9 @@ def parse_args() -> argparse.Namespace:
         help=f"DOCX output path (default: {DEFAULT_OUTPUT})",
     )
     parser.add_argument(
-        "--pdf",
+        "--no-pdf",
         action="store_true",
-        help="Also export a PDF with the same base name (requires LibreOffice).",
+        help="Do not export a PDF with the same base name.",
     )
     return parser.parse_args()
 
@@ -112,7 +112,7 @@ def main() -> int:
     try:
         build_docx(output)
         print(f"Created {output}")
-        if args.pdf:
+        if not args.no_pdf:
             pdf = output.with_suffix(".pdf")
             export_pdf(output, pdf)
             print(f"Created {pdf}")

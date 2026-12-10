@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import re
 import shutil
@@ -14,11 +15,13 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path, PurePosixPath
 
-from docx_layout import export_pdf, format_docx_layout
+from docx_layout import export_pdf, format_docx_layout, update_docx_toc
 
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_TEMPLATE = ROOT / "templates" / "kpi_dstu_magister.docx"
+MERMAID_CACHE_DIR = ROOT / ".cache" / "mermaid"
+MERMAID_RENDER_OPTIONS = ("-b", "white", "--size", "4800", "-s", "4")
 STATIC_SOURCE_NAMES = {
     "00_tytul.md",
     "00_deklaraciya.md",
@@ -493,6 +496,216 @@ def _resolve_sources(arguments: list[str]) -> list[Path]:
 MERMAID_FENCE = re.compile(r"(?ms)^```mermaid\s*\n(.*?)^```\s*$")
 MATH_FENCE = re.compile(r"(?ms)^```math\s*\n(.*?)^```\s*$")
 IMAGE_LINK = re.compile(r"(!\[[^\]]*\]\()([^)]+)(\))")
+FENCED_CODE_BLOCK = re.compile(r"(?ms)^(`{3,}|~{3,})[^\n]*\n.*?^\1\s*$")
+WORKLOAD_LINE = re.compile(r"(?m)^(\*\*Обсяг роботи:\*\*)[ \t]*.*$")
+PIPE_TABLE_SEPARATOR = re.compile(
+    r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$"
+)
+APPENDIX_HEADING = re.compile(
+    r"(?mi)^#{1,4}\s*ДОДАТОК\s+([А-ЯІЇЄҐ])(?:[.\s]|$)"
+)
+SOURCE_ENTRY = re.compile(r"^\s*\d+\.\s+")
+
+
+def _count_document_statistics(sources: list[Path]) -> dict[str, int]:
+    statistics = {
+        "figures": 0,
+        "tables": 0,
+        "appendices": 0,
+        "sources": 0,
+        "pages": 0,
+    }
+    appendix_letters: set[str] = set()
+    for source in sources:
+        markdown = source.read_text(encoding="utf-8")
+        mermaid_count = len(MERMAID_FENCE.findall(markdown))
+        content = FENCED_CODE_BLOCK.sub("", markdown)
+        statistics["figures"] += (
+            mermaid_count
+            + len(IMAGE_LINK.findall(content))
+            + len(re.findall(r"(?i)<img\b", content))
+        )
+        statistics["tables"] += sum(
+            bool(PIPE_TABLE_SEPARATOR.match(line)) for line in content.splitlines()
+        ) + len(re.findall(r"(?i)<table\b", content))
+        appendix_letters.update(APPENDIX_HEADING.findall(content))
+
+        if source.name == "08_spysok_dzherel.md" or re.search(
+            r"(?mi)^#{1,4}\s*СПИСОК ВИКОРИСТАНИХ ДЖЕРЕЛ\b", content
+        ):
+            statistics["sources"] += sum(
+                bool(SOURCE_ENTRY.match(line)) for line in content.splitlines()
+            )
+
+    statistics["appendices"] = len(appendix_letters)
+    return statistics
+
+
+def _count_with_ukrainian_noun(
+    count: int, forms: tuple[str, str, str]
+) -> str:
+    last_two = count % 100
+    last_digit = count % 10
+    if 11 <= last_two <= 14:
+        noun = forms[2]
+    elif last_digit == 1:
+        noun = forms[0]
+    elif 2 <= last_digit <= 4:
+        noun = forms[1]
+    else:
+        noun = forms[2]
+    return f"{count} {noun}"
+
+
+def _format_workload(statistics: dict[str, int]) -> str:
+    return ", ".join(
+        (
+            _count_with_ukrainian_noun(
+                statistics["pages"], ("сторінка", "сторінки", "сторінок")
+            ),
+            _count_with_ukrainian_noun(
+                statistics["figures"], ("рисунок", "рисунки", "рисунків")
+            ),
+            _count_with_ukrainian_noun(
+                statistics["tables"], ("таблиця", "таблиці", "таблиць")
+            ),
+            _count_with_ukrainian_noun(
+                statistics["appendices"], ("додаток", "додатки", "додатків")
+            ),
+            _count_with_ukrainian_noun(
+                statistics["sources"], ("джерело", "джерела", "джерел")
+            ),
+        )
+    ) + "."
+
+
+def _replace_workload_line(markdown: str, statistics: dict[str, int]) -> str:
+    updated, replacements = WORKLOAD_LINE.subn(
+        lambda match: f"{match.group(1)} {_format_workload(statistics)}",
+        markdown,
+    )
+    if replacements != 1:
+        raise RuntimeError(
+            "Expected exactly one '**Обсяг роботи:**' line in 00_referat.md."
+        )
+    return updated
+
+
+def _previous_page_count(markdown: str) -> int:
+    match = re.search(
+        r"(?m)^\*\*Обсяг роботи:\*\*\s*(\d+)\s+сторін", markdown
+    )
+    if match is None:
+        raise RuntimeError("Could not read the previous page count from 00_referat.md.")
+    return int(match.group(1))
+
+
+def _update_docx_workload(docx: Path, statistics: dict[str, int]) -> None:
+    document_part = "word/document.xml"
+    with zipfile.ZipFile(docx, "r") as archive:
+        parts = {name: archive.read(name) for name in archive.namelist()}
+    document = ET.fromstring(parts[document_part])
+    matching_paragraphs = [
+        paragraph
+        for paragraph in document.findall(".//w:p", NS)
+        if "Обсяг роботи:"
+        in "".join(node.text or "" for node in paragraph.findall(".//w:t", NS))
+    ]
+    if len(matching_paragraphs) != 1:
+        raise RuntimeError(
+            "Expected exactly one workload paragraph in the generated DOCX."
+        )
+
+    text_nodes = matching_paragraphs[0].findall(".//w:t", NS)
+    label_node = next(
+        (
+            index
+            for index, node in enumerate(text_nodes)
+            if "Обсяг роботи:" in (node.text or "")
+        ),
+        None,
+    )
+    if label_node is None or label_node + 1 >= len(text_nodes):
+        raise RuntimeError("Could not locate the workload value in the generated DOCX.")
+    value_node = text_nodes[label_node + 1]
+    value_node.text = f" {_format_workload(statistics)}"
+    value_node.set(qn(XML, "space"), "preserve")
+    for node in text_nodes[label_node + 2:]:
+        node.text = ""
+
+    parts[document_part] = ET.tostring(
+        document, encoding="utf-8", xml_declaration=True
+    )
+    updated = docx.with_name(f".{docx.stem}.stats.docx")
+    try:
+        _rewrite_docx(docx, updated, {document_part: parts[document_part]})
+        updated.replace(docx)
+    finally:
+        updated.unlink(missing_ok=True)
+
+
+def _persist_workload_markdown(
+    source: Path, original: str, statistics: dict[str, int]
+) -> None:
+    if source.read_text(encoding="utf-8") != original:
+        raise RuntimeError(
+            f"{source} changed during the build; refusing to overwrite the edit."
+        )
+    updated = _replace_workload_line(original, statistics)
+    if updated == original:
+        return
+    with tempfile.NamedTemporaryFile(
+        mode="w",
+        encoding="utf-8",
+        dir=source.parent,
+        prefix=f".{source.name}.",
+        suffix=".tmp",
+        delete=False,
+    ) as temporary:
+        temporary.write(updated)
+        temporary_path = Path(temporary.name)
+    try:
+        temporary_path.chmod(source.stat().st_mode & 0o777)
+        temporary_path.replace(source)
+    finally:
+        temporary_path.unlink(missing_ok=True)
+
+
+def _mermaid_cache_key(source: str, renderer: str) -> str:
+    digest = hashlib.sha256()
+    components = (
+        "mermaid-png-cache-v1",
+        renderer,
+        *MERMAID_RENDER_OPTIONS,
+        source,
+    )
+    for component in components:
+        digest.update(component.encode("utf-8"))
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def _restore_cached_mermaid_image(cached: Path, destination: Path) -> bool:
+    try:
+        with cached.open("rb") as image_file:
+            if image_file.read(8) != b"\x89PNG\r\n\x1a\n":
+                return False
+        shutil.copyfile(cached, destination)
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def _store_cached_mermaid_image(image: Path, cached: Path) -> None:
+    with tempfile.NamedTemporaryFile(
+        dir=cached.parent, prefix=f".{cached.stem}.", suffix=".png", delete=False
+    ) as temporary:
+        temporary_path = Path(temporary.name)
+    try:
+        shutil.copyfile(image, temporary_path)
+        temporary_path.replace(cached)
+    finally:
+        temporary_path.unlink(missing_ok=True)
 
 
 def _chapter_from_text(text: str, filename: str) -> str:
@@ -517,6 +730,7 @@ def _chapter_from_text(text: str, filename: str) -> str:
 
 def _render_mermaid(markdown_text: str, directory: Path, source_name: str) -> tuple[str, int]:
     mmdc = shutil.which("mmdc")
+    renderer = str(Path(mmdc).resolve()) if mmdc else "npx:@mermaid-js/mermaid-cli"
     rendered = 0
     matches = list(MERMAID_FENCE.finditer(markdown_text))
     if not matches:
@@ -526,46 +740,43 @@ def _render_mermaid(markdown_text: str, directory: Path, source_name: str) -> tu
 
     mermaid_dir = directory / "images" / "mermaid"
     mermaid_dir.mkdir(parents=True, exist_ok=True)
+    MERMAID_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     edits: list[tuple[int, int, str]] = []
     for index, match in enumerate(matches, start=1):
         source = mermaid_dir / f"{source_name}_mermaid_{index:02d}.mmd"
         image = mermaid_dir / f"{source_name}_mermaid_{index:02d}.png"
-        source.write_text(match.group(1).strip() + "\n", encoding="utf-8")
-        if mmdc:
-            command = [
-                mmdc,
-                "-i",
-                str(source),
-                "-o",
-                str(image),
-                "-b",
-                "white",
-                "--size",
-                "4800",
-                "-s",
-                "4",
-            ]
+        diagram = match.group(1).strip() + "\n"
+        digest = _mermaid_cache_key(diagram, renderer)
+        cached_image = MERMAID_CACHE_DIR / f"{digest}.png"
+        if _restore_cached_mermaid_image(cached_image, image):
+            print(f"Using cached Mermaid render {digest[:12]} for {source_name} #{index}")
         else:
-            command = [
-                "npx",
-                "--yes",
-                "-p",
-                "@mermaid-js/mermaid-cli",
-                "mmdc",
+            source.write_text(diagram, encoding="utf-8")
+            render_args = [
                 "-i",
                 str(source),
                 "-o",
                 str(image),
-                "-b",
-                "white",
-                "--size",
-                "4800",
-                "-s",
-                "4",
+                *MERMAID_RENDER_OPTIONS,
             ]
-        subprocess.run(command, check=True, timeout=180)
-        if not image.is_file():
-            raise RuntimeError(f"Mermaid did not create SVG: {image}")
+            if mmdc:
+                command = [mmdc, *render_args]
+            else:
+                command = [
+                    "npx",
+                    "--yes",
+                    "-p",
+                    "@mermaid-js/mermaid-cli",
+                    "mmdc",
+                    *render_args,
+                ]
+            subprocess.run(command, check=True, timeout=180)
+            if not image.is_file():
+                raise RuntimeError(f"Mermaid did not create PNG: {image}")
+            with image.open("rb") as image_file:
+                if image_file.read(8) != b"\x89PNG\r\n\x1a\n":
+                    raise RuntimeError(f"Mermaid created an invalid PNG: {image}")
+            _store_cached_mermaid_image(image, cached_image)
         counter += 1
         mermaid_number_overrides = {
             ("04_rozdil3", 1): 4,
@@ -629,12 +840,16 @@ def _render_mermaid(markdown_text: str, directory: Path, source_name: str) -> tu
 
 
 def _prepare_markdown_sources(
-    sources: list[Path], directory: Path
+    sources: list[Path],
+    directory: Path,
+    statistics: dict[str, int] | None = None,
 ) -> list[Path]:
     prepared: list[Path] = []
     image_counters: dict[str, int] = {}
     for source in sources:
         text = source.read_text(encoding="utf-8")
+        if statistics is not None and source.name == "00_referat.md":
+            text = _replace_workload_line(text, statistics)
         text = re.sub(r"(?m)^-{3,}\s*$", "", text)
         text, _ = _render_mermaid(text, directory, source.stem)
 
@@ -907,10 +1122,27 @@ def build_document(
         raise ValueError("Output path must not overwrite the fixed template.")
     output.parent.mkdir(parents=True, exist_ok=True)
 
+    referat_source = next(
+        (source for source in sources if source.name == "00_referat.md"),
+        None,
+    )
+    original_referat = (
+        referat_source.read_text(encoding="utf-8")
+        if referat_source is not None
+        else None
+    )
+    statistics = (
+        _count_document_statistics(sources)
+        if referat_source is not None
+        else None
+    )
+    if statistics is not None and original_referat is not None:
+        statistics["pages"] = _previous_page_count(original_referat)
+
     with tempfile.TemporaryDirectory(prefix="kpi-markdown-docx-") as directory:
         temp = Path(directory)
         body_path = temp / "body.docx"
-        prepared_sources = _prepare_markdown_sources(sources, temp)
+        prepared_sources = _prepare_markdown_sources(sources, temp, statistics)
         command = [
             "--from=markdown+raw_html+fenced_divs",
             "--to=docx",
@@ -936,14 +1168,46 @@ def build_document(
         if include_toc:
             _localize_toc_heading(parts)
 
-        temporary_output = output.with_name(f".{output.name}.tmp")
+        temporary_output = output.with_name(f".{output.stem}.tmp.docx")
         try:
             with zipfile.ZipFile(temporary_output, "w", zipfile.ZIP_DEFLATED) as archive:
                 for name, data in parts.items():
                     archive.writestr(name, data)
+            if include_toc or statistics is not None:
+                page_count = update_docx_toc(temporary_output)
+                if statistics is not None:
+                    stable_page_count = False
+                    for _ in range(5):
+                        statistics["pages"] = page_count
+                        _update_docx_workload(temporary_output, statistics)
+                        measured_pages = update_docx_toc(temporary_output)
+                        if measured_pages == page_count:
+                            stable_page_count = True
+                            break
+                        page_count = measured_pages
+                    if not stable_page_count:
+                        raise RuntimeError(
+                            "Document page count did not stabilize after updating the abstract."
+                        )
+                    statistics["pages"] = page_count
+                    if (
+                        referat_source is not None
+                        and original_referat is not None
+                        and referat_source.read_text(encoding="utf-8")
+                        != original_referat
+                    ):
+                        raise RuntimeError(
+                            f"{referat_source} changed during the build; refusing to overwrite the edit."
+                        )
             temporary_output.replace(output)
         finally:
             temporary_output.unlink(missing_ok=True)
+    if (
+        referat_source is not None
+        and original_referat is not None
+        and statistics is not None
+    ):
+        _persist_workload_markdown(referat_source, original_referat, statistics)
     print(f"Created {output}")
 
 
@@ -956,8 +1220,8 @@ def main() -> int:
         "-o",
         "--output",
         type=Path,
-        default=ROOT / "magisterska_dysertatsiia.docx",
-        help="output DOCX path",
+        default=ROOT / "out" / "МД_Погорєлов.docx",
+        help="output DOCX path (default: maga/out/МД_Погорєлов.docx)",
     )
     parser.add_argument(
         "--template",
@@ -981,9 +1245,9 @@ def main() -> int:
         help="do not insert an automatically updating table of contents",
     )
     parser.add_argument(
-        "--pdf",
+        "--no-pdf",
         action="store_true",
-        help="also export a PDF with the same base name (requires LibreOffice)",
+        help="do not export a PDF with the same base name",
     )
     args = parser.parse_args()
 
@@ -1000,7 +1264,7 @@ def main() -> int:
             template=args.template.expanduser().resolve(),
             include_toc=not args.no_toc,
         )
-        if args.pdf:
+        if not args.no_pdf:
             output = args.output.expanduser().resolve()
             pdf = output.with_suffix(".pdf")
             export_pdf(output, pdf)

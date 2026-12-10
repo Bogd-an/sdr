@@ -5,9 +5,12 @@ from __future__ import annotations
 import io
 import math
 import re
+import shlex
 import shutil
+import socket
 import subprocess
 import tempfile
+import time
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
@@ -980,11 +983,158 @@ def format_docx_layout(path: Path) -> None:
             temporary_path.unlink(missing_ok=True)
 
 
+def update_docx_toc(docx: Path) -> int:
+    """Refresh document indexes, save the DOCX, and return its LibreOffice page count."""
+    soffice = shutil.which("soffice") or shutil.which("libreoffice")
+    if soffice is None:
+        raise RuntimeError("LibreOffice is required to update the DOCX table of contents.")
+    java = shutil.which("java")
+    if java is None:
+        raise RuntimeError("Java 11 or newer is required to update the DOCX table of contents.")
+
+    soffice_paths = [Path(soffice).resolve()]
+    try:
+        wrapper_lines = Path(soffice).read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        wrapper_lines = []
+    for line in wrapper_lines:
+        try:
+            words = shlex.split(line.strip())
+        except ValueError:
+            continue
+        if len(words) > 1 and words[0] == "exec":
+            wrapped_executable = Path(words[1])
+            if wrapped_executable.is_file():
+                soffice_paths.append(wrapped_executable.resolve())
+                break
+
+    java_directories = []
+    for soffice_path in soffice_paths:
+        java_directories.extend(
+            (
+                soffice_path.parent / "classes",
+                soffice_path.parent.parent / "Resources" / "java",
+                soffice_path.parent.parent / "ure" / "share" / "java",
+                soffice_path.parent.parent / "URE" / "java",
+            )
+        )
+    required_jars = ("juh.jar", "jurt.jar", "ridl.jar", "unoil.jar")
+    java_directory = next(
+        (
+            directory
+            for directory in java_directories
+            if all((directory / jar).is_file() for jar in required_jars)
+        ),
+        None,
+    )
+    if java_directory is None:
+        raise RuntimeError(
+            "Could not locate LibreOffice UNO Java libraries needed to update the DOCX table of contents."
+        )
+
+    helper = Path(__file__).with_name("UpdateDocxToc.java")
+    if not helper.is_file():
+        raise FileNotFoundError(f"LibreOffice TOC helper not found: {helper}")
+
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+
+    with tempfile.TemporaryDirectory(prefix="kpi-docx-toc-") as directory:
+        profile = (Path(directory) / "lo-profile").as_uri()
+        accept = f"socket,host=127.0.0.1,port={port};urp;StarOffice.ServiceManager"
+        command = [
+            soffice,
+            "--headless",
+            "--nologo",
+            "--nodefault",
+            "--norestore",
+            "--nofirststartwizard",
+            f"-env:UserInstallation={profile}",
+            f"--accept={accept}",
+        ]
+        with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as log:
+            office = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
+            try:
+                deadline = time.monotonic() + 30
+                while True:
+                    if office.poll() is not None:
+                        log.seek(0)
+                        details = log.read().strip()
+                        raise RuntimeError(
+                            "LibreOffice exited before its UNO service was ready."
+                            + (f"\n{details}" if details else "")
+                        )
+                    try:
+                        with socket.create_connection(
+                            ("127.0.0.1", port), timeout=0.25
+                        ):
+                            break
+                    except OSError:
+                        if time.monotonic() >= deadline:
+                            raise RuntimeError(
+                                "Timed out waiting for LibreOffice's headless UNO service."
+                            )
+                        time.sleep(0.1)
+
+                result = subprocess.run(
+                    [
+                        java,
+                        "--class-path",
+                        str(java_directory / "*"),
+                        str(helper),
+                        str(port),
+                        str(docx.resolve()),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=300,
+                )
+                if result.returncode:
+                    details = (result.stdout + result.stderr).strip()
+                    raise RuntimeError(
+                        "LibreOffice could not update the DOCX table of contents."
+                        + (f"\n{details}" if details else "")
+                    )
+                page_count = re.search(r"(?m)^PAGE_COUNT=(\d+)$", result.stdout)
+                if page_count is None:
+                    details = (result.stdout + result.stderr).strip()
+                    raise RuntimeError(
+                        "LibreOffice did not report the DOCX page count."
+                        + (f"\n{details}" if details else "")
+                    )
+                pages = int(page_count.group(1))
+                print(f"Updated document indexes; {pages} pages.")
+                try:
+                    office.wait(timeout=30)
+                except subprocess.TimeoutExpired as error:
+                    raise RuntimeError(
+                        "LibreOffice did not shut down after updating the table of contents."
+                    ) from error
+                if office.returncode:
+                    log.seek(0)
+                    details = log.read().strip()
+                    raise RuntimeError(
+                        f"LibreOffice exited with status {office.returncode} after updating the DOCX."
+                        + (f"\n{details}" if details else "")
+                    )
+                return pages
+            finally:
+                if office.poll() is None:
+                    office.terminate()
+                    try:
+                        office.wait(timeout=15)
+                    except subprocess.TimeoutExpired:
+                        office.kill()
+                        office.wait()
+
+
 def export_pdf(docx: Path, pdf: Path) -> None:
     soffice = shutil.which("soffice") or shutil.which("libreoffice")
     if soffice is None:
         raise RuntimeError(
-            "LibreOffice is required for PDF export; install it or omit --pdf."
+            "LibreOffice is required for PDF export; install it or pass --no-pdf."
         )
 
     pdf.parent.mkdir(parents=True, exist_ok=True)
