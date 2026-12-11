@@ -497,6 +497,11 @@ MERMAID_FENCE = re.compile(r"(?ms)^```mermaid\s*\n(.*?)^```\s*$")
 MATH_FENCE = re.compile(r"(?ms)^```math\s*\n(.*?)^```\s*$")
 IMAGE_LINK = re.compile(r"(!\[[^\]]*\]\()([^)]+)(\))")
 FENCED_CODE_BLOCK = re.compile(r"(?ms)^(`{3,}|~{3,})[^\n]*\n.*?^\1\s*$")
+INLINE_CODE_SPAN = re.compile(r"(`+)(.*?)\1")
+NUMERIC_CITATION = re.compile(
+    r"\[(\d+(?:\s*(?:,\s*\d+|\s*[-–—]\s*\d+))*)\](?!\s*(?:\(|\[|:))"
+)
+SEMANTIC_CITATION = re.compile(r"@ref:([a-z0-9]+(?:-[a-z0-9]+)*)")
 WORKLOAD_LINE = re.compile(r"(?m)^(\*\*Обсяг роботи:\*\*)[ \t]*.*$")
 PIPE_TABLE_SEPARATOR = re.compile(
     r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$"
@@ -504,7 +509,148 @@ PIPE_TABLE_SEPARATOR = re.compile(
 APPENDIX_HEADING = re.compile(
     r"(?mi)^#{1,4}\s*ДОДАТОК\s+([А-ЯІЇЄҐ])(?:[.\s]|$)"
 )
-SOURCE_ENTRY = re.compile(r"^\s*\d+\.\s+")
+SOURCE_ENTRY = re.compile(r"^\s*(?:[-*]\s+)?\d+\.\s+")
+SEMANTIC_SOURCE_ENTRY = re.compile(
+    r"(?m)^([ \t]*)(?:[-*][ \t]+)?(\d+)\.\s+"
+    r"\[@ref:([a-z0-9]+(?:-[a-z0-9]+)*)\]\s+(.*)$"
+)
+
+
+def _without_code(markdown: str) -> tuple[str, dict[str, str]]:
+    protected: dict[str, str] = {}
+
+    def protect(match: re.Match[str]) -> str:
+        token = f"\x00CODE{len(protected)}\x00"
+        protected[token] = match.group(0)
+        return token
+
+    markdown = FENCED_CODE_BLOCK.sub(protect, markdown)
+    markdown = INLINE_CODE_SPAN.sub(protect, markdown)
+    return markdown, protected
+
+
+def _with_code(markdown: str, protected: dict[str, str]) -> str:
+    for token, code in protected.items():
+        markdown = markdown.replace(token, code)
+    return markdown
+
+
+def _expand_numeric_citation(match: re.Match[str]) -> list[int]:
+    references: list[int] = []
+    for item in match.group(1).split(","):
+        range_match = re.fullmatch(r"\s*(\d+)\s*(?:[-–—]\s*(\d+))?\s*", item)
+        if range_match is None:
+            raise ValueError(f"Invalid numeric citation: {match.group(0)}")
+        start = int(range_match.group(1))
+        end = int(range_match.group(2) or start)
+        if end < start:
+            raise ValueError(f"Descending numeric citation range: {match.group(0)}")
+        references.extend(range(start, end + 1))
+    return references
+
+
+def _convert_semantic_references(sources: list[Path]) -> dict[Path, str]:
+    """Render semantic citations and order bibliography entries by first citation."""
+    contents = {source: source.read_text(encoding="utf-8") for source in sources}
+    bibliography_source = next(
+        (source for source in sources if source.name == "08_spysok_dzherel.md"),
+        ROOT / "08_spysok_dzherel.md",
+    )
+    bibliography = contents.get(
+        bibliography_source,
+        bibliography_source.read_text(encoding="utf-8")
+        if bibliography_source.is_file()
+        else "",
+    )
+    source_entries = list(SEMANTIC_SOURCE_ENTRY.finditer(bibliography))
+    entries = {match.group(3): match for match in source_entries}
+    if not entries:
+        if any(SEMANTIC_CITATION.search(text) for text in contents.values()):
+            raise ValueError(
+                f"No semantic bibliography entries found in {bibliography_source}."
+            )
+        return contents
+    if len(entries) != len(source_entries):
+        raise ValueError(f"Duplicate semantic reference keys in {bibliography_source}.")
+
+    numbers_by_key = {
+        match.group(3): int(match.group(2)) for match in source_entries
+    }
+    if set(numbers_by_key.values()) != set(range(1, len(source_entries) + 1)):
+        raise ValueError(
+            f"{bibliography_source} must number its sources consecutively from 1."
+        )
+    citation_order: list[str] = []
+    rendered: dict[Path, str] = {}
+
+    for source, original in contents.items():
+        if source == bibliography_source:
+            continue
+        text, protected = _without_code(original)
+
+        def replace_citation(match: re.Match[str]) -> str:
+            keys: list[str] = []
+            for number in _expand_numeric_citation(match):
+                if number not in numbers_by_key.values():
+                    raise ValueError(
+                        f"No bibliography entry for citation {number} in {source}."
+                    )
+                key = next(
+                    (
+                        candidate
+                        for candidate, source_number in numbers_by_key.items()
+                        if source_number == number
+                    ),
+                    None,
+                )
+                if key is None:
+                    raise ValueError(
+                        f"No bibliography entry for citation {number} in {source}."
+                    )
+                if key not in citation_order:
+                    citation_order.append(key)
+                keys.append(key)
+            return "[" + ", ".join(f"@ref:{key}" for key in keys) + "]"
+
+        def remember_semantic(match: re.Match[str]) -> str:
+            key = match.group(1)
+            if key not in entries:
+                raise ValueError(f"Unknown reference key {key!r} in {source}.")
+            if key not in citation_order:
+                citation_order.append(key)
+            return match.group(0)
+
+        text = NUMERIC_CITATION.sub(replace_citation, text)
+        text = SEMANTIC_CITATION.sub(remember_semantic, text)
+        rendered[source] = _with_code(text, protected)
+
+    ordered_keys = citation_order + [
+        key for key in entries if key not in citation_order
+    ]
+    number_by_key = {
+        key: number for number, key in enumerate(ordered_keys, start=1)
+    }
+
+    def render_semantic(match: re.Match[str]) -> str:
+        return str(number_by_key[match.group(1)])
+
+    for source, text in rendered.items():
+        text, protected = _without_code(text)
+        text = SEMANTIC_CITATION.sub(render_semantic, text)
+        rendered[source] = _with_code(text, protected)
+
+    if bibliography_source in contents:
+        lines_by_key = {
+            match.group(3): f"{number_by_key[match.group(3)]}. "
+            f"{match.group(4)}"
+            for match in source_entries
+        }
+        rendered[bibliography_source] = (
+            bibliography[: source_entries[0].start()]
+            + "\n".join(lines_by_key[key] for key in ordered_keys)
+            + bibliography[source_entries[-1].end() :]
+        )
+    return rendered
 
 
 def _count_document_statistics(sources: list[Path]) -> dict[str, int]:
@@ -846,8 +992,9 @@ def _prepare_markdown_sources(
 ) -> list[Path]:
     prepared: list[Path] = []
     image_counters: dict[str, int] = {}
+    reference_texts = _convert_semantic_references(sources)
     for source in sources:
-        text = source.read_text(encoding="utf-8")
+        text = reference_texts[source]
         if statistics is not None and source.name == "00_referat.md":
             text = _replace_workload_line(text, statistics)
         text = re.sub(r"(?m)^-{3,}\s*$", "", text)
