@@ -7,6 +7,5 @@ data/
 **/target/
 dist/
 **/.~lock.*
-maga/out/
 /maga/.cache/mermaid/
 *.bkp
