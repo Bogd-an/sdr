@@ -111,3 +111,5 @@
 - 55. [@ref:statistical-methods-random-variables] Куц Ю. В., Лисенко Ю. Ю. Статистичні методи визначення залежностей між випадковими величинами : навч. посіб. — Київ : КПІ ім. Ігоря Сікорського, 2023. — 115 с.
 
 - 56. [@ref:phase-signal-ultrasonic-thickness] Lysenko I., Aleksiev A., Bohdan H., Halagan R., Kuts Y. Investigation of Phase Signal Processing Method for Ultrasonic Echo-Impulse Thickness Measuring // International Journal "NDT Days". — 2024. — Vol. 7, Issue 4. — P. 161–165.
+
+- 57. [@ref:previous-diploma] Погорєлов Б. Ю. Автоматизований портативний комплекс для виявлення та аналізу радіосигналів : дипломний проєкт [Електронний ресурс]. — Режим доступу: https://github.com/bogd-an/diplom

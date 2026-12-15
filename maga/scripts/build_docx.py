@@ -1137,7 +1137,6 @@ def _copy_relationship_parts(
 def _append_docx_body(
     destination_parts: dict[str, bytes],
     source_path: Path,
-    insert_page_break: bool,
 ) -> None:
     with zipfile.ZipFile(source_path, "r") as archive:
         source_parts = {name: archive.read(name) for name in archive.namelist()}
@@ -1159,10 +1158,10 @@ def _append_docx_body(
         destination_rels, PR
     )
 
-    if insert_page_break:
-        paragraph = ET.SubElement(destination_body, qn(W, "p"))
-        run = ET.SubElement(paragraph, qn(W, "r"))
-        ET.SubElement(run, qn(W, "br"), {qn(W, "type"): "page"})
+    destination_section = destination_body.find("w:sectPr", NS)
+    if destination_section is None:
+        raise RuntimeError("Invalid DOCX: template section properties are missing.")
+    destination_body.remove(destination_section)
 
     for element in list(source_body):
         if element.tag == qn(W, "sectPr"):
@@ -1173,6 +1172,7 @@ def _append_docx_body(
                 if old_id in relation_map:
                     node.set(attribute, relation_map[old_id])
         destination_body.append(element)
+    destination_body.append(destination_section)
 
     destination_parts["word/document.xml"] = ET.tostring(
         destination_document, encoding="utf-8", xml_declaration=True
@@ -1310,7 +1310,6 @@ def build_document(
         _append_docx_body(
             parts,
             body_path,
-            insert_page_break=include_toc,
         )
         if include_toc:
             _localize_toc_heading(parts)
