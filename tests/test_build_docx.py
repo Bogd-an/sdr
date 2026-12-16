@@ -11,7 +11,12 @@ from pathlib import Path
 SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "maga" / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
-from build_docx import _append_docx_body, qn  # noqa: E402
+from build_docx import (  # noqa: E402
+    _append_docx_body,
+    _exclude_front_matter_from_toc,
+    _move_toc_before_abbreviations,
+    qn,
+)
 
 
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -32,6 +37,38 @@ def _paragraph(text: str = "") -> ET.Element:
     if text:
         ET.SubElement(run, qn(W, "t")).text = text
     return paragraph
+
+
+def _heading(text: str, style: str = "Heading1") -> ET.Element:
+    paragraph = ET.Element(qn(W, "p"))
+    properties = ET.SubElement(paragraph, qn(W, "pPr"))
+    ET.SubElement(properties, qn(W, "pStyle"), {qn(W, "val"): style})
+    run = ET.SubElement(paragraph, qn(W, "r"))
+    ET.SubElement(run, qn(W, "t")).text = text
+    return paragraph
+
+
+def _toc() -> ET.Element:
+    toc = ET.Element(qn(W, "sdt"))
+    properties = ET.SubElement(toc, qn(W, "sdtPr"))
+    ET.SubElement(
+        properties,
+        qn(W, "docPartObj"),
+    )
+    gallery = ET.SubElement(properties[-1], qn(W, "docPartGallery"))
+    gallery.set(qn(W, "val"), "Table of Contents")
+    content = ET.SubElement(toc, qn(W, "sdtContent"))
+    paragraph = ET.Element(qn(W, "p"))
+    paragraph_properties = ET.SubElement(paragraph, qn(W, "pPr"))
+    ET.SubElement(
+        paragraph_properties,
+        qn(W, "pStyle"),
+        {qn(W, "val"): "TOCHeading"},
+    )
+    run = ET.SubElement(paragraph, qn(W, "r"))
+    ET.SubElement(run, qn(W, "t")).text = "ЗМІСТ"
+    content.append(paragraph)
+    return toc
 
 
 def _section_xml() -> ET.Element:
@@ -113,6 +150,69 @@ class AppendDocxBodyTests(unittest.TestCase):
             assert page_margins is not None
             self.assertEqual(page_margins.get(qn(W, "left")), "1417")
             self.assertEqual(page_margins.get(qn(W, "right")), "567")
+
+
+class TableOfContentsTests(unittest.TestCase):
+    def test_abstract_front_matter_is_excluded_from_outline(self) -> None:
+        parts = {
+            "word/document.xml": _document_xml(
+                _heading("ДЕКЛАРАЦІЯ ПРО ДОТРИМАННЯ АКАДЕМІЧНОЇ ДОБРОЧЕСНОСТІ"),
+                _heading("РЕФЕРАТ"),
+                _heading("Анотація", "Heading2"),
+                _heading("Abstract", "Heading2"),
+            )
+        }
+
+        _exclude_front_matter_from_toc(parts)
+
+        document = ET.fromstring(parts["word/document.xml"])
+        paragraphs = document.findall("./w:body/w:p", {"w": W})
+        self.assertEqual(len(paragraphs), 4)
+        for paragraph, expected_style in zip(
+            paragraphs, ["Heading1", "Heading1", "Heading2", "Heading2"]
+        ):
+            style = paragraph.find("w:pPr/w:pStyle", {"w": W})
+            outline_level = paragraph.find("w:pPr/w:outlineLvl", {"w": W})
+            self.assertIsNotNone(style)
+            self.assertIsNotNone(outline_level)
+            assert style is not None and outline_level is not None
+            self.assertEqual(style.get(qn(W, "val")), expected_style)
+            self.assertEqual(outline_level.get(qn(W, "val")), "9")
+
+    def test_toc_is_placed_before_abbreviations_heading(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "body.docx"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr(
+                    "word/document.xml",
+                    _document_xml(
+                        _heading("РЕФЕРАТ"),
+                        _heading("ПЕРЕЛІК УМОВНИХ СКОРОЧЕНЬ"),
+                        _heading("ВСТУП"),
+                        _toc(),
+                        _section_xml(),
+                    ),
+                )
+
+            _move_toc_before_abbreviations(path)
+
+            with zipfile.ZipFile(path) as archive:
+                document = ET.fromstring(archive.read("word/document.xml"))
+            body = document.find("w:body", {"w": W})
+            self.assertIsNotNone(body)
+            assert body is not None
+            children = list(body)
+            toc_index = next(
+                i for i, child in enumerate(children) if child.tag == qn(W, "sdt")
+            )
+            abbreviations_index = next(
+                i
+                for i, child in enumerate(children)
+                if child.find("w:pPr/w:pStyle", {"w": W}) is not None
+                and "".join(node.text or "" for node in child.findall(".//w:t", {"w": W}))
+                == "ПЕРЕЛІК УМОВНИХ СКОРОЧЕНЬ"
+            )
+            self.assertEqual(toc_index + 1, abbreviations_index)
 
 
 if __name__ == "__main__":

@@ -1195,7 +1195,39 @@ def _localize_toc_heading(parts: dict[str, bytes]) -> None:
     )
 
 
-def _move_toc_after_abstract(path: Path) -> None:
+def _exclude_front_matter_from_toc(parts: dict[str, bytes]) -> None:
+    document = ET.fromstring(parts["word/document.xml"])
+    declaration = "ДЕКЛАРАЦІЯ ПРО ДОТРИМАННЯ АКАДЕМІЧНОЇ ДОБРОЧЕСНОСТІ"
+    excluded_headings = {
+        declaration,
+        "РЕФЕРАТ",
+        "Анотація",
+        "Abstract",
+    }
+    found_declaration = False
+    for paragraph in document.findall("./w:body/w:p", NS):
+        text = "".join(node.text or "" for node in paragraph.findall(".//w:t", NS))
+        heading = text.strip()
+        if heading not in excluded_headings:
+            continue
+        if heading == declaration:
+            found_declaration = True
+        properties = paragraph.find("w:pPr", NS)
+        if properties is None:
+            properties = ET.Element(qn(W, "pPr"))
+            paragraph.insert(0, properties)
+        outline_level = properties.find("w:outlineLvl", NS)
+        if outline_level is None:
+            outline_level = ET.SubElement(properties, qn(W, "outlineLvl"))
+        outline_level.set(qn(W, "val"), "9")
+    if not found_declaration:
+        raise RuntimeError("Could not find the academic-integrity declaration in the document.")
+    parts["word/document.xml"] = ET.tostring(
+        document, encoding="utf-8", xml_declaration=True
+    )
+
+
+def _move_toc_before_abbreviations(path: Path) -> None:
     with zipfile.ZipFile(path, "r") as archive:
         parts = {name: archive.read(name) for name in archive.namelist()}
     document = ET.fromstring(parts["word/document.xml"])
@@ -1215,15 +1247,26 @@ def _move_toc_after_abstract(path: Path) -> None:
         raise RuntimeError("Pandoc did not generate the requested table of contents.")
 
     heading_indexes = []
+    abbreviations_index = None
     for index, element in enumerate(list(body)):
         style = element.find("w:pPr/w:pStyle", NS)
         if style is not None and style.get(qn(W, "val")) == "Heading1":
             heading_indexes.append(index)
-    if len(heading_indexes) < 2:
+            text = "".join(node.text or "" for node in element.findall(".//w:t", NS))
+            if text.strip() == "ПЕРЕЛІК УМОВНИХ СКОРОЧЕНЬ":
+                abbreviations_index = index
+    if abbreviations_index is None:
+        if len(heading_indexes) < 2:
+            return
+        abbreviations_index = heading_indexes[1]
+
+    toc_index = list(body).index(toc)
+    if toc_index < abbreviations_index:
+        abbreviations_index -= 1
+    if list(body).index(toc) == abbreviations_index:
         return
 
     body.remove(toc)
-    target_index = heading_indexes[1] - 1
     toc_heading = next(
         (
             paragraph
@@ -1239,8 +1282,10 @@ def _move_toc_after_abstract(path: Path) -> None:
         properties = toc_heading.find("w:pPr", NS)
         if properties is None:
             properties = ET.SubElement(toc_heading, qn(W, "pPr"))
-        ET.SubElement(properties, qn(W, "pageBreakBefore"))
-    body.insert(target_index, toc)
+        page_break = properties.find("w:pageBreakBefore", NS)
+        if page_break is None:
+            ET.SubElement(properties, qn(W, "pageBreakBefore"))
+    body.insert(abbreviations_index, toc)
     parts["word/document.xml"] = ET.tostring(
         document, encoding="utf-8", xml_declaration=True
     )
@@ -1305,13 +1350,14 @@ def build_document(
         with zipfile.ZipFile(template, "r") as archive:
             parts = {name: archive.read(name) for name in archive.namelist()}
         if include_toc and sources[0].name == "00_referat.md" and len(sources) > 1:
-            _move_toc_after_abstract(body_path)
+            _move_toc_before_abbreviations(body_path)
         format_docx_layout(body_path)
         _append_docx_body(
             parts,
             body_path,
         )
         if include_toc:
+            _exclude_front_matter_from_toc(parts)
             _localize_toc_heading(parts)
 
         temporary_output = output.with_name(f".{output.stem}.tmp.docx")
