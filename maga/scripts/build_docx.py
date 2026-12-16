@@ -133,22 +133,48 @@ def _add_title_style(styles: ET.Element, style_id: str, alignment: str) -> None:
     paragraph = style.find("w:pPr", NS)
     if paragraph is None:
         paragraph = ET.SubElement(style, qn(W, "pPr"))
-    ET.SubElement(paragraph, qn(W, "jc"), {qn(W, "val"): alignment})
-    ET.SubElement(
-        paragraph,
-        qn(W, "spacing"),
+    justification = paragraph.find("w:jc", NS)
+    if justification is None:
+        justification = ET.SubElement(paragraph, qn(W, "jc"))
+    justification.set(qn(W, "val"), alignment)
+    spacing = paragraph.find("w:spacing", NS)
+    if spacing is None:
+        spacing = ET.SubElement(paragraph, qn(W, "spacing"))
+    spacing.attrib.update(
         {
             qn(W, "before"): "0",
             qn(W, "after"): "0",
             qn(W, "line"): "280",
             qn(W, "lineRule"): "auto",
-        },
+        }
     )
-    ET.SubElement(paragraph, qn(W, "ind"), {qn(W, "firstLine"): "0"})
+    indentation = paragraph.find("w:ind", NS)
+    if indentation is None:
+        indentation = ET.SubElement(paragraph, qn(W, "ind"))
+    indentation.attrib.clear()
+    indentation.set(qn(W, "firstLine"), "0")
     run_properties = style.find("w:rPr", NS)
     if run_properties is None:
         run_properties = ET.SubElement(style, qn(W, "rPr"))
     _set_font(run_properties)
+
+
+def _set_toc_style_indents(styles: ET.Element) -> None:
+    for level in range(1, 4):
+        style = _style_element(styles, f"TOC{level}")
+        if style is None:
+            raise RuntimeError(f"Template is missing the TOC{level} paragraph style.")
+        paragraph = style.find("w:pPr", NS)
+        if paragraph is None:
+            paragraph = ET.SubElement(style, qn(W, "pPr"))
+        indentation = paragraph.find("w:ind", NS)
+        if indentation is None:
+            indentation = ET.SubElement(paragraph, qn(W, "ind"))
+        for duplicate in paragraph.findall("w:ind", NS)[1:]:
+            paragraph.remove(duplicate)
+        indentation.attrib.pop(qn(W, "firstLine"), None)
+        indentation.attrib.pop(qn(W, "hanging"), None)
+        indentation.set(qn(W, "left"), str((level - 1) * 360))
 
 
 def _configure_styles(styles_xml: bytes) -> bytes:
@@ -250,6 +276,7 @@ def _configure_styles(styles_xml: bytes) -> bytes:
         _set_font(toc_rpr, bold=True)
     for level in range(1, 4):
         _add_title_style(styles, f"TOC{level}", "left")
+    _set_toc_style_indents(styles)
     _add_title_style(styles, "TitleCentered", "center")
     _add_title_style(styles, "TitleRight", "right")
     _add_title_style(styles, "TitleDetails", "left")
@@ -1349,6 +1376,12 @@ def build_document(
 
         with zipfile.ZipFile(template, "r") as archive:
             parts = {name: archive.read(name) for name in archive.namelist()}
+        if include_toc:
+            styles = ET.fromstring(parts["word/styles.xml"])
+            _set_toc_style_indents(styles)
+            parts["word/styles.xml"] = ET.tostring(
+                styles, encoding="utf-8", xml_declaration=True
+            )
         if include_toc and sources[0].name == "00_referat.md" and len(sources) > 1:
             _move_toc_before_abbreviations(body_path)
         format_docx_layout(body_path)

@@ -15,6 +15,7 @@ from build_docx import (  # noqa: E402
     _append_docx_body,
     _exclude_front_matter_from_toc,
     _move_toc_before_abbreviations,
+    _set_toc_style_indents,
     qn,
 )
 
@@ -153,6 +154,44 @@ class AppendDocxBodyTests(unittest.TestCase):
 
 
 class TableOfContentsTests(unittest.TestCase):
+    def test_toc_styles_have_distinct_indents_for_three_levels(self) -> None:
+        styles = ET.Element(qn(W, "styles"))
+        for level in range(1, 4):
+            style = ET.SubElement(
+                styles,
+                qn(W, "style"),
+                {qn(W, "type"): "paragraph", qn(W, "styleId"): f"TOC{level}"},
+            )
+            properties = ET.SubElement(style, qn(W, "pPr"))
+            ET.SubElement(
+                properties,
+                qn(W, "ind"),
+                {qn(W, "firstLine"): "0", qn(W, "hanging"): "0"},
+            )
+            if level == 1:
+                ET.SubElement(properties, qn(W, "ind"), {qn(W, "left"): "720"})
+
+        _set_toc_style_indents(styles)
+
+        for level in range(1, 4):
+            indentation = styles.find(
+                f"./w:style[@w:styleId='TOC{level}']/w:pPr/w:ind", {"w": W}
+            )
+            self.assertIsNotNone(indentation)
+            assert indentation is not None
+            self.assertEqual(indentation.get(qn(W, "left")), str((level - 1) * 360))
+            self.assertIsNone(indentation.get(qn(W, "firstLine")))
+            self.assertIsNone(indentation.get(qn(W, "hanging")))
+            self.assertEqual(
+                len(
+                    styles.findall(
+                        f"./w:style[@w:styleId='TOC{level}']/w:pPr/w:ind",
+                        {"w": W},
+                    )
+                ),
+                1,
+            )
+
     def test_abstract_front_matter_is_excluded_from_outline(self) -> None:
         parts = {
             "word/document.xml": _document_xml(
